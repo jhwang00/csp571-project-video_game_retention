@@ -132,6 +132,7 @@ Cleaning #4:
         Peak CCU, # outdated vs api data from steamidx
         Required age,
         Discount,
+        Metacritic score, # outdated vs api data, also dropped api data's metacritic score
         User score, # outdated vs api data
         Positive, # outdated vs api data
         Negative, # outdated vs api data
