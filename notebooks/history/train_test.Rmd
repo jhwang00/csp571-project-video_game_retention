@@ -1,0 +1,219 @@
+---
+title: "video-games-retention"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-17"
+output: html_document
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = "~/Courses/CSP571/csp571-project-video_game_retention") # might need to modify
+```
+
+```{r}
+library(tidyverse)
+library(lubridate)
+library(glmnet)
+library(randomForest)
+```
+
+Part 6: Data Splits
+```{r}
+forecasting <- read_csv("data/processed/forecasting.csv")
+history_days <- 30
+forecast_days <- 7
+
+glimpse(forecasting)
+nrow(forecasting)
+n_distinct(forecasting$app_id)
+```
+
+```{r}
+# important: data will be split chronologically rather than randomly in order to avoid leakage of potential "future" data
+
+prediction_dates <- sort(unique(forecasting$prediction_date))
+train_cutoff <- prediction_dates[floor(length(prediction_dates) * 0.60)] # 60% training
+validation_cutoff <- prediction_dates[floor(length(prediction_dates) * 0.80)] # 20% validation & 20% testing
+
+prediction_dates
+train_cutoff
+validation_cutoff
+```
+
+```{r}
+forecasting_split <- forecasting %>%
+  mutate(
+    target_end_date = prediction_date + forecast_days,
+
+    dataset = case_when(
+      target_end_date <= train_cutoff ~ "train",
+      prediction_date > train_cutoff & target_end_date <= validation_cutoff ~ "validation",
+      prediction_date > validation_cutoff ~ "test",
+      TRUE ~ "excluded"
+    )
+  )
+
+forecasting_split %>% group_by(dataset) %>%
+  summarise(
+    first_prediction = min(prediction_date),
+    last_prediction = max(prediction_date),
+    first_target_end = min(target_end_date),
+    last_target_end = max(target_end_date),
+    rows = n(),
+    games = n_distinct(app_id),
+    .groups = "drop"
+  )
+
+train_data <- forecasting_split %>% filter(dataset == "train")
+validation_data <- forecasting_split %>% filter(dataset == "validation")
+test_data <- forecasting_split %>% filter(dataset == "test")
+```
+
+Part 7: Tests
+```{r}
+evaluate_model <- function(actual, predicted) {
+  tibble(
+    MAE = mean(abs(actual - predicted)),
+    RMSE = sqrt(mean((actual - predicted)^2)),
+    r_squared = 1 - sum((actual - predicted)^2) / sum((actual - mean(actual))^2)
+  )
+}
+```
+
+Baseline Tests
+```{r}
+# Baseline Test 1: next 7 day average == last observed player count
+baseline_results <- bind_rows(
+  evaluate_model(
+    test_data$target_avg_players_7d,
+    test_data$last_observed_players
+  ) %>% mutate(model = "Last Observed"),
+
+# Baseline Test 2: next 7 day average == historical past 7-day average
+  evaluate_model(
+    test_data$target_avg_players_7d,
+    test_data$avg_players_7d 
+  ) %>% mutate(model = "Historical 7-Day Average"),
+
+# Baseline Test 3: next 14 day average == historical past 14-day average
+  evaluate_model(
+    test_data$target_avg_players_7d,
+    test_data$avg_players_14d 
+  ) %>% mutate(model = "Historical 14-Day Average"),
+  
+# Baseline Test 4: next 30 day average == historical past 30-day average
+  evaluate_model(
+    test_data$target_avg_players_7d,
+    test_data$avg_players_30d 
+  ) %>% mutate(model = "Historical 30-Day Average")
+) %>%
+  select(model, everything())
+
+baseline_results
+```
+
+Linear Regression Model
+```{r}
+# Linear Regression Model ~ avg_players_7d + avg_players_14d + avg_players_30d + trend_slope_30d + last_observed_players
+linear_model <- lm(target_avg_players_7d ~ 
+  avg_players_7d + avg_players_14d + avg_players_30d + trend_slope_30d + last_observed_players,
+  data = train_data
+)
+
+summary(linear_model)
+```
+
+```{r}
+linear_predictions <- predict(linear_model, newdata = test_data)
+linear_results <- evaluate_model(test_data$target_avg_players_7d, linear_predictions) %>%
+  mutate(model = "Linear Regression")
+
+bind_rows(baseline_results, linear_results) %>% arrange(RMSE)
+```
+
+Ridge Regression Model
+```{r}
+predictor_formula <- ~ avg_players_7d + avg_players_14d + avg_players_30d + trend_slope_30d + last_observed_players
+
+x_train <- model.matrix(predictor_formula, data = train_data)[, -1]
+y_train <- train_data$target_avg_players_7d
+x_validation <- model.matrix(predictor_formula, data = validation_data)[, -1]
+y_validation <- validation_data$target_avg_players_7d
+
+x_test <- model.matrix(predictor_formula, data = test_data)[, -1]
+y_test <- test_data$target_avg_players_7d
+
+ridge_model <- glmnet(x_train, y_train, alpha = 0, standardize = TRUE)
+```
+
+```{r}
+ridge_validation_predictions <- predict(ridge_model, newx = x_validation)
+
+ridge_validation_rmse <- apply(ridge_validation_predictions, 2, 
+  function(pred) {
+    sqrt(mean((y_validation - pred)^2))
+  }
+)
+
+best_lambda <- ridge_model$lambda[
+  which.min(ridge_validation_rmse)
+]
+best_lambda
+```
+```{r}
+ridge_predictions <- predict(ridge_model, newx = x_test, s = best_lambda)
+
+ridge_results <- evaluate_model(y_test, as.numeric(ridge_predictions)) %>%
+  mutate(model = "Ridge Regression")
+
+bind_rows(baseline_results, linear_results, ridge_results) %>% arrange(RMSE)
+```
+
+Random Forest Model
+```{r}
+rf_model <- randomForest(target_avg_players_7d ~
+  avg_players_7d + avg_players_14d + avg_players_30d + trend_slope_30d + last_observed_players,
+  data = train_data,
+  ntree = 500,
+  importance = TRUE
+)
+```
+
+```{r}
+rf_predictions <- predict(rf_model, newdata = test_data)
+
+rf_results <- evaluate_model(test_data$target_avg_players_7d, rf_predictions) %>%
+  mutate(model = "Random Forest")
+
+bind_rows(baseline_results, linear_results, ridge_results, rf_results) %>% arrange(RMSE)
+
+importance(rf_model)
+varImpPlot(rf_model)
+```
+
+```{r}
+model_comparison <- bind_rows(baseline_results, linear_results, ridge_results, rf_results) %>% 
+  select(model, MAE, RMSE, r_squared) %>%
+  arrange(RMSE)
+model_comparison
+
+ggplot(model_comparison, aes(x = reorder(model, RMSE), y = RMSE)) +
+  geom_col() + coord_flip() +
+  labs(
+    title = "Model Comparison: RMSE",
+    x = "Model",
+    y = "RMSE"
+  )
+
+model_comparison <- bind_rows(baseline_results, linear_results, ridge_results, rf_results) %>% 
+  select(model, MAE, RMSE, r_squared) %>%
+  arrange(MAE)
+model_comparison
+
+ggplot(model_comparison, aes(x = reorder(model, MAE), y = MAE)) +
+  geom_col() + coord_flip() +
+  labs(
+    title = "Model Comparison: MAE",
+    x = "Model",
+    y = "MAE"
+  )
+```
