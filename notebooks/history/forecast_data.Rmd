@@ -1,0 +1,329 @@
+---
+title: "video-games-retention"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-17"
+output: html_document
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = "~/Courses/CSP571/csp571-project-video_game_retention") # might need to modify
+```
+
+```{r}
+library(tidyverse)
+library(lubridate)
+```
+
+Part 4: Further exploration of data
+```{r}
+fronk_steamidx_playerfeatures <- read_csv("data/processed/player_features_steamidx-fronk_merged.csv")
+
+game_features <- fronk_steamidx_playerfeatures %>%
+  mutate(
+    ReleaseDate = as.Date(ReleaseDate),
+    game_age_days = as.numeric(end_date - ReleaseDate), # at the time of latest date of data collection, not actual game age
+    game_age_years = game_age_days / 365.25
+  )
+
+game_features <- game_features %>% # comparing recent averages to all time peak
+  mutate(
+    avg_peak_ratio = if_else(
+      AllTimePeak > 0, avg_players / AllTimePeak, NA_real_ # comparing overall avg to all time peak
+    ),
+    recent_7d_peak_ratio = if_else(
+      AllTimePeak > 0, recent_7d_avg / AllTimePeak, NA_real_ # comparing recent 7d avg to all time peak
+    ),
+    recent_14d_peak_ratio = if_else(
+      AllTimePeak > 0, recent_14d_avg / AllTimePeak, NA_real_ # comparing recent 14d avg to all time peak
+    ),
+    recent_30d_peak_ratio = if_else(
+      AllTimePeak > 0, recent_30d_avg / AllTimePeak, NA_real_ # comparing recent 1m avg to all time peak
+    ),
+    recent_60d_peak_ratio = if_else(
+      AllTimePeak > 0, recent_60d_avg / AllTimePeak, NA_real_ # comparing recent 2m avg to all time peak
+    ),
+  )
+
+head(game_features)
+```
+
+```{r}
+game_features %>%
+  select(
+    game_age_days,
+    game_age_years,
+    avg_peak_ratio,
+    recent_7d_peak_ratio,
+    recent_14d_peak_ratio,
+    recent_30d_peak_ratio,
+    recent_60d_peak_ratio
+  ) %>%
+  summary()
+
+game_features %>% # n/a columns
+  summarise(
+    missing_game_age = sum(is.na(game_age_years)),
+    missing_avg_peak_ratio = sum(is.na(avg_peak_ratio)),
+    missing_recent_7d_ratio = sum(is.na(recent_7d_peak_ratio)),
+    missing_recent_14d_ratio = sum(is.na(recent_14d_peak_ratio)),
+    missing_recent_30d_ratio = sum(is.na(recent_30d_peak_ratio)),
+    missing_recent_60d_ratio = sum(is.na(recent_60d_peak_ratio)),
+    missing_genres = sum(is.na(Genres)),
+    missing_categories = sum(is.na(Categories)),
+    missing_tags = sum(is.na(Tags))
+  )
+
+game_features %>% # highest avg relative to peak
+  filter(!is.na(avg_peak_ratio)) %>% arrange(desc(avg_peak_ratio)) %>%
+  select(
+    Name,
+    avg_players,
+    AllTimePeak,
+    avg_peak_ratio
+  ) %>% head()
+
+game_features %>% # lowest avg players relative to peak
+  filter(!is.na(avg_peak_ratio)) %>% arrange(avg_peak_ratio) %>%
+  select(
+    Name,
+    avg_players,
+    AllTimePeak,
+    avg_peak_ratio
+  ) %>% head()
+```
+
+```{r}
+player_history <- read_csv("data/semi_processed/steamidx_player_history.csv") %>% 
+  mutate(observed_at = as.Date(observed_at))
+
+player_history %>% arrange(app_id, observed_at)
+player_history %>% count(app_id, observed_at) %>% filter(n > 1) # check dupes game and date observations
+
+game_coverage <- player_history %>%
+  group_by(app_id) %>%
+  summarise(
+    start_date = min(observed_at),
+    end_date = max(observed_at),
+    observations = n(),
+    timespan_days = as.numeric(end_date - start_date) + 1,
+    missing_days = timespan_days - observations,
+    coverage_percent = round(observations / timespan_days * 100, 2),
+    max_gap_days = if (n() < 2) {NA_real_} else {
+      max(as.numeric(observed_at - lag(observed_at)), na.rm = TRUE)
+    },
+    .groups = "drop"
+  ) %>%
+  arrange(desc(timespan_days))
+
+head(game_coverage)
+summary(game_coverage)
+```
+
+```{r}
+game_coverage %>%
+  summarise(
+    total_games = n(),
+    at_least_7_days = sum(timespan_days >= 7),
+    at_least_14_days = sum(timespan_days >= 14),
+    at_least_30_days = sum(timespan_days >= 30),
+    at_least_60_days = sum(timespan_days >= 60),
+    complete_history = sum(missing_days == 0)
+  )
+```
+
+```{r}
+ggplot(game_coverage, aes(x = coverage_percent)) +
+  geom_histogram(bins = 30) + labs(
+    title = "Distribution of Game Observation Coverage",
+    x = "Coverage (%)",
+    y = "# of Games"
+  )
+
+ggplot(game_coverage, aes(x = timespan_days)) +
+  geom_histogram(bins = 30) + labs(
+    title = "Distribution of Historical Data Timespan",
+    x = "Timespan (Days)",
+    y = "# of Games"
+  )
+```
+
+Part 5. Building the Forecast Data
+```{r}
+history_days <- 30
+forecast_days <- 7
+```
+
+```{r}
+# generate data for each possible valid window. might take a bit to run.
+forecasting <- player_history %>% 
+  mutate(observed_at = as.Date(observed_at)) %>%
+  group_by(app_id) %>% 
+  group_split() %>%
+  
+  map_dfr(function(game) {
+    game <- game %>% arrange(observed_at)
+    dates <- sort(unique(game$observed_at))
+    app_id <- game$app_id[1]
+
+    # skip games w/o enough total history
+    if (length(dates) < history_days + forecast_days) { return(tibble()) }
+    
+    possible_origins <- seq(
+      min(dates) + history_days - 1,
+      max(dates) - forecast_days,
+      by = "day"
+    )
+
+    game_windows <- tibble()
+    for (i in seq_along(possible_origins)) {
+      origin <- possible_origins[i]
+
+      history_dates <- seq(
+        origin - history_days + 1,
+        origin,
+        by = "day"
+      )
+      target_dates <- seq(
+        origin + 1,
+        origin + forecast_days,
+        by = "day"
+      )
+      
+      required_dates <- c(history_dates, target_dates)
+
+      # skip windows w/ missing dates
+      if (!all(required_dates %in% dates)) { next }
+      history <- game %>% filter(observed_at %in% history_dates)
+      target <- game %>% filter(observed_at %in% target_dates)
+
+      # historical averages
+      avg_7d <- mean(history$players[history$observed_at >= origin - 6])
+      avg_14d <- mean(history$players[history$observed_at >= origin - 13])
+      avg_30d <- mean(history$players)
+      
+      history <- history %>% mutate(day_index = as.numeric(observed_at - min(observed_at)))
+      trend_slope <- coef(lm(players ~ day_index, data = history))[2]
+
+      # future target
+      target_avg <- mean(target$players)
+      
+      new_row <- tibble(
+        app_id = app_id,
+        prediction_date = origin,
+        avg_players_7d = round(avg_7d, 3),
+        avg_players_14d = round(avg_14d, 3),
+        avg_players_30d = round(avg_30d, 3),
+        trend_slope_30d = round(trend_slope, 3),
+        last_observed_players = history$players[
+          history$observed_at == origin
+        ],
+        target_avg_players_7d = round(target_avg, 3)
+      )
+
+      game_windows <- bind_rows(
+        game_windows,
+        new_row
+      )
+    }
+    game_windows
+  })
+
+valid_windows_per_game <- forecasting %>% count(app_id, name = "valid_windows")
+
+game_coverage <- game_coverage %>%
+  left_join(valid_windows_per_game, by = "app_id") %>%
+  mutate(valid_windows = replace_na(valid_windows, 0L))
+```
+
+```{r}
+game_features <- game_features %>%
+  left_join(game_coverage %>% select(app_id, missing_days, max_gap_days, valid_windows), by = "app_id")
+```
+
+```{r}
+write_csv(game_features, "data/processed/merged_playerfeatures_avg-peak_ratio.csv")
+```
+
+```{r}
+game_coverage %>%
+  summarise(
+    total_games = n(),
+    games_with_windows = sum(valid_windows > 0),
+    games_without_windows = sum(valid_windows == 0),
+    total_valid_windows = sum(valid_windows)
+  )
+
+ggplot(game_coverage, aes(x = valid_windows)) +
+  geom_histogram(bins = 30) + 
+  labs(
+    title = "Distribution of Valid Forecasting Windows per Game",
+    x = "Number of Valid Windows",
+    y = "Number of Games"
+  )
+```
+
+```{r}
+glimpse(forecasting)
+nrow(forecasting)
+n_distinct(forecasting$app_id)
+
+forecasting %>% # check N/As
+  summarise(across(everything(), ~ sum(is.na(.))))
+
+forecasting %>%
+  count(app_id, name = "windows_per_game") %>%
+  summarise(
+    min_windows = min(windows_per_game),
+    median_windows = median(windows_per_game),
+    mean_windows = mean(windows_per_game),
+    max_windows = max(windows_per_game),
+    total_games = n()
+  )
+```
+
+```{r}
+write_csv(forecasting, "data/processed/forecasting.csv")
+```
+
+```{r}
+summary(forecasting$target_avg_players_7d)
+
+ggplot(forecasting, aes(x = target_avg_players_7d)) +
+  geom_histogram(bins = 50) + labs(
+    title = "Distribution of Future 7-Day Average Players",
+    x = "Average Concurrent Players",
+    y = "Frequency"
+  )
+
+ggplot(forecasting, aes(x = log1p(target_avg_players_7d))) +
+  geom_histogram(bins = 50) + labs(
+    title = "Distribution of Future 7-Day Average Players (Log Scale)",
+    x = "Log(1 + Average Concurrent Players)",
+    y = "Frequency"
+  )
+
+ggplot(forecasting, aes(x = avg_players_7d, y = target_avg_players_7d)) +
+  geom_point(alpha = 0.3) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+  labs(
+    title = "Historical 7-Day Average vs Future 7-Day Average",
+    x = "Historical 7-Day Average Players",
+    y = "Future 7-Day Average Players"
+  )
+
+ggplot(forecasting, aes(
+    x = log1p(avg_players_7d),
+    y = log1p(target_avg_players_7d)
+  )) +
+  geom_point(alpha = 0.3) +
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dashed"
+  ) +
+  labs(
+    title = "Historical vs Future Player Activity (Log Scale)",
+    x = "Log(1 + Historical 7-Day Average)",
+    y = "Log(1 + Future 7-Day Average)"
+  )
+```
