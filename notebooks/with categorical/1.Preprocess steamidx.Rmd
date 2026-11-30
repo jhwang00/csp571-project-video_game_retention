@@ -2,9 +2,12 @@
 title: "Preprocessing steam data to classify with categorical data"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-17"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 This notebook is to use preprocessing the steamidx_player_history dataset to merge with categorical data to predict the avg players. 
+Following codes are generated with ChatGPT
 
 Call all data
 ```{r}

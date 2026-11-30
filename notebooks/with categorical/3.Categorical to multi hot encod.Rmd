@@ -2,9 +2,12 @@
 title: "Muti-how encode categorical features"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-26"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 This notebook shows how we changed categorical values to Multi one-hot encode.
+Following codes are generated with ChatGPT
 
 ```{r}
 library(readr)
