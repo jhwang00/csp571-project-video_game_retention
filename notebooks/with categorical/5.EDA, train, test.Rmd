@@ -2,8 +2,12 @@
 title: "Merge multi-hot encoded data and processed steamidx_player_history data"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-29"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
+This notebook explores through data with categorical values and train, test the model.
+Following codes are generated with ChatGPT
 
 ```{r}
 library(readr)
@@ -68,37 +72,20 @@ constant_cols <- names(train)[sapply(train, function(x) length(unique(x)) == 1)]
 
 constant_cols
 ```
+No constant features left
 
-
+Check the pair plot except for tags, genres, and categories
 ```{r}
 pairs(train[,c(2:11, 75:79)])
 ```
 User scores seems to have all 0 values
 
-
-
 ```{r}
 names(train[,c(2:11, 75:79)])
 ```
 
-
-
 ```{r}
-log_cols <- c(
-  "Estimated.owners",
-  "Required.age",
-  "Price",
-  "Discount",
-  "DLC.count",
-  "Achievements",
-  "Recommendations",
-  "ReleaseDate",
-  "PositiveReviews",
-  "NegativeReviews",
-  "avg_players",
-  "recent_7d_avg",
-  "target_avg_players_7d"
-)
+log_cols <- c("Estimated.owners", "Required.age", "Price", "Discount", "DLC.count", "Achievements", "Recommendations", "ReleaseDate", "PositiveReviews", "NegativeReviews", "avg_players", "recent_7d_avg", "target_avg_players_7d")
 
 par(mfrow = c(3, 5))
 
@@ -130,37 +117,24 @@ table(folds)
 ```
 
 ```{r}
-results <- data.frame(
-  Fold = 1:k,
-  MAE = rep(0, k),
-  RMSE = rep(0, k),
-  R2 = rep(0, k)
-)
+results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
 
 for (i in 1:k) {
+  # Split
+  fold_train <- train_lm[folds != i,]
+  fold_val <- train_lm[folds == i,]
 
-  # Split training and validation data
-  fold_train <- train_lm[folds != i, ]
-  fold_val <- train_lm[folds == i, ]
+  # Train
+  model <- lm(target_avg_players_7d ~ ., data=fold_train)
 
-  # Train linear regression model
-  model <- lm(
-    target_avg_players_7d ~ .,
-    data = fold_train
-  )
-
-  # Predict validation data
-  pred <- predict(model, newdata = fold_val)
+  # Predict
+  pred <- predict(model, newdata=fold_val)
   actual <- fold_val$target_avg_players_7d
 
-  # Calculate evaluation metrics
+  # Evaluate
   results$MAE[i] <- mean(abs(actual - pred))
-
   results$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-  results$R2[i] <- 1 - 
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
+  results$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
 }
 
 results
@@ -173,10 +147,10 @@ One thing interesting is Category_Single.player and Tag_Singleplayer have opposi
 
 ```{r}
 # Mean performance
-colMeans(results[, -1])
+colMeans(results[,-1])
 
 # Standard deviation of performance
-sapply(results[, -1], sd) 
+sapply(results[,-1], sd) 
 ```
 Few reviews, recommendation, categories, tags, and not all but some user related statistics are shown important features
 
@@ -186,37 +160,19 @@ As we can see in the plot, most targets are gathered in small range. We will use
 ```{r}
 summary(train$target_avg_players_7d)
 
-hist(
-  train$target_avg_players_7d,
-  breaks = 30,
-  main = "Distribution of Target Variable",
-  xlab = "Average Players in Next 7 Days"
-)
+hist(train$target_avg_players_7d, breaks=30, main="Distribution of Target Variable", xlab="Average Players in Next 7 Days")
 
-boxplot(
-  merged_statistics$target_avg_players_7d,
-  main = "Target Variable"
-)
+boxplot(train$target_avg_players_7d, main="Target Variable")
 ```
 
 ```{r}
 par(mfrow = c(1, 2))
 
-hist(
-  merged_statistics$target_avg_players_7d,
-  breaks = 30,
-  main = "Original Target",
-  xlab = "Average Players"
-)
+hist(merged_statistics$target_avg_players_7d, breaks=30, main="Original Target", xlab="Average Players")
 
-hist(
-  log1p(merged_statistics$target_avg_players_7d),
-  breaks = 30,
-  main = "Log-transformed Target",
-  xlab = "Log Average Players"
-)
+hist(log1p(merged_statistics$target_avg_players_7d), breaks=30, main="Log-transformed Target", xlab="Log Average Players")
 
-par(mfrow = c(1, 1))
+par(mfrow=c(1, 1))
 ```
 After the log transformation, target value got less concentrated, which might help prediction.
 
@@ -228,37 +184,24 @@ target_log_model$target_avg_players_7d <- log1p(target_log_model$target_avg_play
 
 we use expm1 to convert back to original scale to compare with the baseline
 ```{r}
-results_target_log <- data.frame(
-  Fold = 1:k,
-  MAE = rep(0, k),
-  RMSE = rep(0, k),
-  R2 = rep(0, k)
-)
+results_target_log <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
 
 for (i in 1:k) {
+  # Split
+  fold_train <- target_log_model[folds != i,]
+  fold_val <- target_log_model[folds == i,]
 
-  # Split training and validation data
-  fold_train <- target_log_model[folds != i, ]
-  fold_val <- target_log_model[folds == i, ]
+  # Train 
+  model <- lm(target_avg_players_7d ~ .,data=fold_train)
 
-  # Train linear regression model
-  model <- lm(
-    target_avg_players_7d ~ .,
-    data = fold_train
-  )
-
-  # Predict validation data
-  pred <- expm1(predict(model, newdata = fold_val))
+  # Predict 
+  pred <- expm1(predict(model, newdata=fold_val))
   actual <- expm1(fold_val$target_avg_players_7d)
 
-  # Calculate evaluation metrics
+  # Evaluation metrics
   results_target_log$MAE[i] <- mean(abs(actual - pred))
-
   results_target_log$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-  results_target_log$R2[i] <- 1 - 
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
+  results_target_log$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
 }
 
 results_target_log
@@ -280,18 +223,7 @@ For the feature log transform, we choose estimated.owners, Price, DLC.count, Ach
 ```{r}
 both_log_model <- train_lm
 
-log_cols <- c(
-  "Estimated.owners",
-  "Price",
-  "DLC.count",
-  "Achievements",
-  "Recommendations",
-  "PositiveReviews",
-  "NegativeReviews",
-  "avg_players",
-  "recent_7d_avg",
-  "target_avg_players_7d"
-)
+log_cols <- c("Estimated.owners", "Price", "DLC.count", "Achievements", "Recommendations", "PositiveReviews", "NegativeReviews", "avg_players", "recent_7d_avg", "target_avg_players_7d")
 
 for (col in log_cols) {
   both_log_model[[col]] <- log1p(both_log_model[[col]])
@@ -299,37 +231,24 @@ for (col in log_cols) {
 ```
 
 ```{r}
-results_both_log <- data.frame(
-  Fold = 1:k,
-  MAE = rep(0, k),
-  RMSE = rep(0, k),
-  R2 = rep(0, k)
-)
+results_both_log <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
 
 for (i in 1:k) {
+  # Split
+  fold_train <- both_log_model[folds != i,]
+  fold_val <- both_log_model[folds == i,]
 
-  # Split training and validation data
-  fold_train <- both_log_model[folds != i, ]
-  fold_val <- both_log_model[folds == i, ]
+  # Train
+  model <- lm(target_avg_players_7d ~ .,data = fold_train)
 
-  # Train linear regression model
-  model <- lm(
-    target_avg_players_7d ~ .,
-    data = fold_train
-  )
-
-  # Predict validation data
+  # Predict
   pred <- expm1(predict(model, newdata = fold_val))
   actual <- expm1(fold_val$target_avg_players_7d)
 
-  # Calculate evaluation metrics
+  # Evaluation metrics
   results_both_log$MAE[i] <- mean(abs(actual - pred))
-
   results_both_log$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-  results_both_log$R2[i] <- 1 - 
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
+  results_both_log$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
 }
 
 results_both_log
@@ -358,23 +277,12 @@ library(glmnet)
 ```
 
 ```{r}
-x <- model.matrix(
-  target_avg_players_7d ~ .,
-  data = train_lm
-)[, -1]
-
+x <- model.matrix(target_avg_players_7d ~ ., data = train_lm)[, -1]
 y <- train_lm$target_avg_players_7d
 ```
 
 ```{r}
-ridge_model <- cv.glmnet(
-  x = x,
-  y = y,
-  alpha = 0,
-  foldid = folds,
-  standardize = TRUE,
-  keep = TRUE
-)
+ridge_model <- cv.glmnet(x=x, y=y, alpha=0, foldid=folds, standardize=TRUE, keep=TRUE)
 ```
 
 ```{r}
@@ -386,32 +294,21 @@ plot(ridge_model)
 
 ```{r}
 # Find the index of the optimal lambda
-lambda_idx <- which(
-  ridge_model$lambda == ridge_model$lambda.min
-)
+lambda_idx <- which(ridge_model$lambda == ridge_model$lambda.min)
 
 # Extract out-of-fold predictions
 ridge_pred <- ridge_model$fit.preval[, lambda_idx]
 
-ridge_results <- data.frame(
-  Fold = 1:k,
-  MAE = rep(0, k),
-  RMSE = rep(0, k),
-  R2 = rep(0, k)
-)
+ridge_results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
 
 for (i in 1:k) {
-
   actual <- y[folds == i]
   pred <- ridge_pred[folds == i]
 
+  # Evaluation metrics
   ridge_results$MAE[i] <- mean(abs(actual - pred))
-
   ridge_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-  ridge_results$R2[i] <- 1 -
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
+  ridge_results$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
 }
 
 ridge_results
@@ -421,25 +318,18 @@ sapply(ridge_results[, -1], sd)
 ```
 
 ```{r}
-coef(ridge_model, s = "lambda.min")
+coef(ridge_model, s="lambda.min")
 ```
 
 https://scikit-learn.org/stable/auto_examples/inspection/plot_linear_model_coefficient_interpretation.html
 We multiplying the coefficients by the standard deviation of the related feature to reduce all the coefficients to the same unit of measure.
 ```{r}
-x_full <- model.matrix(
-  target_avg_players_7d ~ .,
-  data = train_lm
-)[, -1]
-
+x_full <- model.matrix(target_avg_players_7d ~ ., data = train_lm)[, -1]
 y <- train_lm$target_avg_players_7d
 
 get_importance <- function(model, x, y) {
-
   # Extract coefficients
-  coefficients <- as.matrix(
-    coef(model, s = "lambda.min")
-  )
+  coefficients <- as.matrix(coef(model, s = "lambda.min"))
 
   # Remove intercept
   coefficients <- coefficients[-1, 1]
@@ -457,18 +347,14 @@ get_importance <- function(model, x, y) {
   )
 
   # Sort by importance
-  importance <- importance[
-    order(importance$Importance, decreasing = TRUE),
-  ]
+  importance <- importance[order(importance$Importance, decreasing = TRUE),]
 
   rownames(importance) <- NULL
 
   return(importance)
 }
 
-ridge_importance <- get_importance(
-  ridge_model, x_full, y
-)
+ridge_importance <- get_importance(ridge_model, x_full, y)
 
 ridge_importance
 ```
@@ -477,23 +363,12 @@ Ridge did not showed improved performance but classified recent_7d_avg, avg_play
 
 # 5. Lasso Regression
 ```{r}
-x <- model.matrix(
-  target_avg_players_7d ~ .,
-  data = train_lm
-)[, -1]
-
+x <- model.matrix(target_avg_players_7d ~ ., data = train_lm)[, -1]
 y <- train_lm$target_avg_players_7d
 ```
 
 ```{r}
-lasso_model <- cv.glmnet(
-  x = x,
-  y = y,
-  alpha = 1,
-  foldid = folds,
-  standardize = TRUE,
-  keep = TRUE
-)
+lasso_model <- cv.glmnet(x=x, y=y, alpha=1, foldid=folds, standardize=TRUE, keep=TRUE)
 ```
 
 ```{r}
@@ -505,32 +380,20 @@ plot(lasso_model)
 
 ```{r}
 # Find the index of the optimal lambda
-lambda_idx <- which(
-  lasso_model$lambda == lasso_model$lambda.min
-)
+lambda_idx <- which(lasso_model$lambda == lasso_model$lambda.min)
 
 # Extract out-of-fold predictions
 lasso_pred <- lasso_model$fit.preval[, lambda_idx]
 
-lasso_results <- data.frame(
-  Fold = 1:k,
-  MAE = rep(0, k),
-  RMSE = rep(0, k),
-  R2 = rep(0, k)
-)
+lasso_results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
 
 for (i in 1:k) {
-
-  actual <- y[folds == i]
-  pred <- lasso_pred[folds == i]
+  actual <- y[folds==i]
+  pred <- lasso_pred[folds==i]
 
   lasso_results$MAE[i] <- mean(abs(actual - pred))
-
   lasso_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-  lasso_results$R2[i] <- 1 -
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
+  lasso_results$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
 }
 
 lasso_results
@@ -553,14 +416,7 @@ Lasso chose recent_7d_avg as most important variable and low importance to other
 
 # 6. ElasticNet
 ```{r}
-elastic_model <- cv.glmnet(
-  x = x,
-  y = y,
-  alpha = 0.5,
-  foldid = folds,
-  standardize = TRUE,
-  keep = TRUE
-)
+elastic_model <- cv.glmnet(x=x, y=y, alpha=0.5, foldid=folds, standardize=TRUE, keep=TRUE)
 ```
 
 ```{r}
@@ -572,32 +428,20 @@ plot(elastic_model)
 
 ```{r}
 # Find the index of the optimal lambda
-elastic_idx <- which(
-  elastic_model$lambda == elastic_model$lambda.min
-)
+elastic_idx <- which(elastic_model$lambda == elastic_model$lambda.min)
 
 # Extract out-of-fold predictions
 elastic_pred <- elastic_model$fit.preval[, elastic_idx]
 
-elastic_results <- data.frame(
-  Fold = 1:k,
-  MAE = rep(0, k),
-  RMSE = rep(0, k),
-  R2 = rep(0, k)
-)
+elastic_results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k),R2=rep(0, k))
 
 for (i in 1:k) {
-
   actual <- y[folds == i]
   pred <- elastic_pred[folds == i]
 
   elastic_results$MAE[i] <- mean(abs(actual - pred))
-
   elastic_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-  elastic_results$R2[i] <- 1 -
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
+  elastic_results$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
 }
 
 elastic_results
@@ -607,7 +451,7 @@ sapply(elastic_results[, -1], sd)
 ```
 
 ```{r}
-coef(elastic_model, s = "lambda.min")
+coef(elastic_model, s="lambda.min")
 ```
 
 ```{r}
@@ -657,37 +501,15 @@ x_1 <- cbind(x_1, dummy = 0)
 ```
 
 ```{r}
-lasso_1 <- cv.glmnet(
-  x = x_1,
-  y = y,
-  alpha = 1,
-  foldid = folds,
-  standardize = TRUE,
-  keep = TRUE
-)
+lasso_1 <- cv.glmnet(x=x_1, y=y, alpha=1, foldid=folds, standardize=TRUE, keep=TRUE)
 
-lasso_3 <- cv.glmnet(
-  x = x_3,
-  y = y,
-  alpha = 1,
-  foldid = folds,
-  standardize = TRUE,
-  keep = TRUE
-)
+lasso_3 <- cv.glmnet(x=x_3, y=y, alpha=1, foldid=folds, standardize=TRUE, keep=TRUE)
 
-lasso_5 <- cv.glmnet(
-  x = x_5,
-  y = y,
-  alpha = 1,
-  foldid = folds,
-  standardize = TRUE,
-  keep = TRUE
-)
+lasso_5 <- cv.glmnet(x=x_5, y=y,alpha = 1, foldid=folds, standardize=TRUE, keep=TRUE)
 ```
 
 ```{r}
 evaluate_lasso <- function(model, y, folds) {
-
   # Extract out-of-fold predictions
   lambda_idx <- which(
     model$lambda == model$lambda.min
@@ -698,31 +520,18 @@ evaluate_lasso <- function(model, y, folds) {
   k <- length(unique(folds))
 
   # Validate predictions
-  stopifnot(
-    length(predictions) == length(y),
-    length(y) == length(folds),
-    all(is.finite(predictions))
-  )
+  stopifnot(length(predictions)==length(y), length(y)==length(folds), all(is.finite(predictions)))
 
-  results <- data.frame(
-    Fold = 1:k,
-    MAE = rep(0, k),
-    RMSE = rep(0, k),
-    R2 = rep(0, k)
-  )
+  results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
 
   for (i in 1:k) {
+    actual <- y[folds==i]
+    pred <- predictions[folds==i]
 
-    actual <- y[folds == i]
-    pred <- predictions[folds == i]
-
+    # Evaluation metrics
     results$MAE[i] <- mean(abs(actual - pred))
-
     results$RMSE[i] <- sqrt(mean((actual - pred)^2))
-
-    results$R2[i] <- 1 -
-      sum((actual - pred)^2) /
-      sum((actual - mean(actual))^2)
+    results$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
   }
 
   return(results)
@@ -739,54 +548,140 @@ colMeans(lasso_3_results[, -1])
 colMeans(lasso_5_results[, -1])
 ```
 The result shows that adding features makes additional noise
-We will use 1 variable for test
 
 
-# 8 test set
+# 8 Using Best subset
+Finally we try using best subset to choose features.
+Since we saw one feature dominating, to check the consistency we find one to three features.
 ```{r}
-x_test_1 <- as.matrix(
-  test[, features_1, drop = FALSE]
-)
+library(leaps)
 
-# Match the training matrix
-x_test_1 <- cbind(x_test_1, dummy = 0)
+subset_model <- regsubsets(target_avg_players_7d ~ ., data=train_lm, nvmax=3, method="exhaustive", really.big=TRUE)
 
-y_test <- test$target_avg_players_7d
+subset_summary <- summary(subset_model)
 
-pred_lasso <- as.numeric(
-  predict(
-    lasso_1,
-    newx = x_test_1,
-    s = "lambda.min"
+for (i in 1:3) {
+  print(coef(subset_model, id=i))
+}
+```
+Again, recent_7d_avg  dominates.
+
+```{r}
+subset_features <- list()
+
+for (i in 1:3) {
+  subset_features[[i]] <- names(coef(subset_model, id = i))[-1]
+}
+subset_results <- list()
+
+for (j in 1:3) {
+  # Select features
+  selected_cols <- c(
+    subset_features[[j]],
+    "target_avg_players_7d"
   )
-)
 
-pred_baseline <- test$recent_7d_avg
+  subset_data <- train_lm[, selected_cols]
+
+  results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
+
+  for (i in 1:k) {
+    # Split
+    fold_train <- subset_data[folds != i,]
+    fold_val <- subset_data[folds == i,]
+
+    # Train
+    model <- lm(target_avg_players_7d ~ ., data=fold_train)
+
+    # Predict
+    pred <- predict(model, newdata=fold_val)
+    actual <- fold_val$target_avg_players_7d
+
+    # Evaluation metrics
+    results$MAE[i] <- mean(abs(actual - pred))
+    results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+    results$R2[i] <- 1 -sum((actual - pred)^2) / sum((actual - mean(actual))^2)
+  }
+
+  subset_results[[j]] <- results
+}
 ```
 
 ```{r}
-evaluate_test <- function(actual, pred) {
+subset_mean <- data.frame()
+subset_sd <- data.frame()
 
-  MAE <- mean(abs(actual - pred))
+for (j in 1:3) {
+  subset_mean <- rbind(subset_mean, colMeans(subset_results[[j]][, -1]))
 
-  RMSE <- sqrt(mean((actual - pred)^2))
-
-  R2 <- 1 -
-    sum((actual - pred)^2) /
-    sum((actual - mean(actual))^2)
-
-  return(c(MAE = MAE, RMSE = RMSE, R2 = R2))
+  subset_sd <- rbind(subset_sd, sapply(subset_results[[j]][, -1], sd))
 }
 
-test_results <- rbind(
-  Baseline = evaluate_test(y_test, pred_baseline),
-  Lasso_1 = evaluate_test(y_test, pred_lasso)
-)
+colnames(subset_mean) <- c("MAE", "RMSE", "R2")
+colnames(subset_sd) <- c("MAE", "RMSE", "R2")
+
+rownames(subset_mean) <- paste0("LR_", 1:3)
+rownames(subset_sd) <- paste0("LR_", 1:3)
+
+subset_mean
+subset_sd
+```
+Both lasso and linear regression used one "recent_7d_avg" but linear regression got lower result.
+
+# 9. Random Forest
+```{r}
+library(randomForest)
+
+p <- ncol(train_lm) - 1
+
+rf_results <- data.frame(Fold=1:k, MAE=rep(0, k), RMSE=rep(0, k), R2=rep(0, k))
+
+for (i in 1:k) {
+  fold_train <- train_lm[folds != i,]
+  fold_val <- train_lm[folds == i,]
+
+  # Train random forest
+  rf_model <- randomForest(target_avg_players_7d ~ ., data=fold_train, ntree=500, mtry=floor(sqrt(p)), nodesize=5, importance=TRUE)
+
+  # Prediction
+  pred <- predict(rf_model, newdata = fold_val)
+  actual <- fold_val$target_avg_players_7d
+
+  # Evaluation metrics
+  rf_results$MAE[i] <- mean(abs(actual - pred))
+  rf_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+  rf_results$R2[i] <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
+}
+
+rf_results
+colMeans(rf_results[, -1])
+sapply(rf_results[, -1], sd)
+```
+Since one feature "recent_7d_avg" dominated the prediction, random forest got lower performance.
+
+
+# 10 test set
+```{r}
+final_model <- lm(target_avg_players_7d ~ recent_7d_avg, data=train)
+
+summary(final_model)
+```
+
+```{r}
+# Predict on the test set
+pred <- predict(final_model, newdata=test)
+
+actual <- test$target_avg_players_7d
+
+# Evaluation metrics
+MAE <- mean(abs(actual - pred))
+RMSE <- sqrt(mean((actual - pred)^2))
+R2 <- 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2)
+
+test_results <- c(MAE=MAE, RMSE=RMSE, R2=R2)
 
 test_results
 ```
-
-
 
 
 

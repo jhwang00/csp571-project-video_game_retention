@@ -2,9 +2,12 @@
 title: "Merge Frankon and steam game dataset"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-17"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 This notebook merges two datasets, fronkon and steamidx_games dataset based on preprocessed steamidx app_id
+Following codes are generated with ChatGPT
 
 ```{r}
 library(readr)

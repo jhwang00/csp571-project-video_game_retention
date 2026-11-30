@@ -2,9 +2,12 @@
 title: "Merge multi-hot encoded data and processed steamidx_player_history data"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-29"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 This notebook merges multi-hot encoded data and processed steamidx_player_history data.
+Following codes are generated with ChatGPT
 
 Call data
 ```{r}
