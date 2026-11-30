@@ -1021,6 +1021,94 @@ setdiff(names(df_franko), names(df_model))
 Exclude identifiers, text fields, raw dates, selected redundant variables, and direct target components using the existing exclusion list. The current list removes raw median playtime but retains raw average playtime and both log-transformed lifetime measures.
 
 ```{r}
+summary(df_model$GameAgeDays)
+
+hist(df_model$GameAgeDays,
+     main = "Distribution of Game Age",
+     xlab = "Game Age (Days)",
+     breaks = 30)
+```
+
+```{r}
+plot(
+  df_model$GameAgeDays,
+  df_model$matured_ratio,
+  xlab = "Game Age (Days)",
+  ylab = "Matured Ratio",
+  main = "Game Age vs Matured Ratio",
+  pch = 19,
+  col = rgb(0, 0, 0, 0.4)
+)
+
+lines(
+  lowess(df_model$GameAgeDays, df_model$matured_ratio),
+  col = "red",
+  lwd = 2
+)
+```
+```{r}
+df_model$LogGameAge <- log1p(df_model$GameAgeDays)
+```
+
+```{r}
+
+hist(
+  df_model$LogGameAge,
+  main = "Log-Transformed Game Age",
+  xlab = "Log Game Age",
+  breaks = 30
+)
+
+par(mfrow = c(1, 1))
+```
+```{r}
+
+plot(
+  df_model$LogGameAge,
+  df_model$matured_ratio,
+  xlab = "Log Game Age (Days)",
+  ylab = "Matured Ratio",
+  main = "Log Game Age vs Matured Ratio",
+  pch = 19,
+  col = rgb(0, 0, 0, 0.4)
+)
+
+lines(
+  lowess(df_model$LogGameAge, df_model$matured_ratio),
+  col = "red",
+  lwd = 2
+)
+```
+
+```{r}
+plot(
+  df_model$LogTotalReviews,
+  df_model$matured_ratio,
+  main = "Total Reviews vs Matured Ratio",
+  xlab = "Log Total Reviews",
+  ylab = "Matured Ratio",
+  pch = 19,
+  col = rgb(0, 0, 0, 0.4)
+)
+
+lines(
+  lowess(
+    df_model$LogTotalReviews,
+    df_model$matured_ratio
+  ),
+  col = "red",
+  lwd = 2
+)
+```
+
+
+
+```{r}
+df_model$PositivePercent <- df_model$PositivePercent / 100
+```
+
+
+```{r}
 # Columns to exclude from the initial model
 drop_cols <- c(
   "AppID", "Name",
@@ -1035,12 +1123,15 @@ drop_cols <- c(
   "LogMedianPlaytimeForever", "Genre_Free.To.Play"
   
 )
+```
 
+```{r}
 # Create modeling dataset
 df_final <- df_model[
   , !names(df_model) %in% drop_cols
 ]
 ```
+
 
 ### 11.1 Validate final dataset
 
