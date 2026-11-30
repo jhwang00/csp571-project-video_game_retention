@@ -1,0 +1,199 @@
+---
+title: "Preprocessing steam data to classify with categorical data"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-17"
+output: html_document
+---
+This notebook is to use preprocessing the steamidx_player_history dataset to merge with categorical data to predict the avg players. 
+
+Call all data
+```{r}
+library(readr)
+```
+
+```{r}
+df_history <- read.csv("../../data/semi_processed/steamidx_player_history.csv")
+```
+
+Check the end dates of each observations
+```{r}
+df_history$observed_at <- as.Date(df_history$observed_at)
+
+# check the last observation date of each game
+end_dates <- aggregate(observed_at ~ app_id, data=df_history, FUN=max)
+
+# count games by end date
+table(end_dates$observed_at)
+```
+End dates are populated in 21, 26, 27. 
+
+
+Check the number of games we can use for candidate dates games with full 37days
+```{r}
+candidate_dates <- as.Date(c("2026-11-21", "2026-11-26", "2026-11-27"))
+
+# split observations by game ID
+game_history <- split(df_history, df_history$app_id)
+
+valid_counts <- numeric(length(candidate_dates))
+
+for (i in seq_along(candidate_dates)){
+  end_date <- candidate_dates[i]
+  required_dates <- seq(end_date-36, end_date, by="day")
+  count <- 0
+
+  for (game in game_history){
+    # select observations within the required period
+    selected <- game[game$observed_at %in% required_dates,]
+
+    # check data completeness
+    if (nrow(selected) == 37 && !anyDuplicated(selected$observed_at) &&
+        !anyNA(selected$players)){
+      count <- count + 1
+    }
+  }
+  valid_counts[i] <- count
+}
+
+data.frame(
+  end_date = candidate_dates,
+  valid_games = valid_counts,
+  retained_percent = round(valid_counts/length(game_history) * 100, 2))
+```
+21 will be the best choice to use most observations.
+
+To make similar environment like the other model, we use 30 days data as a feature and avg players in 7 days as a target
+```{r}
+end_date <- as.Date("2026-11-21")
+prediction_date <- end_date - 7
+start_date <- end_date - 36
+
+required_dates <- seq(start_date, end_date, by="day")
+```
+
+take games with 37 days observations
+```{r}
+# games with 37days observations
+df_valid <- df_history[0, ]
+
+for (game in game_history) {
+  selected <- game[game$observed_at %in% required_dates, ]
+  if (nrow(selected) == 37 && !anyDuplicated(selected$observed_at) &&
+      !anyNA(selected$players)) {
+    df_valid <- rbind(df_valid, selected)
+  }
+}
+```
+
+Split into X and y to make features
+```{r}
+df_x <- df_valid[df_valid$observed_at <= prediction_date,]
+df_y <- df_valid[df_valid$observed_at > prediction_date,]
+```
+
+Take average players in 7 days for target y
+```{r}
+df_y <- aggregate(players~app_id, data = df_y, FUN = mean)
+
+colnames(df_y)[2] <- "target_avg_players_7d"
+```
+
+```{r}
+dim(df_y)
+```
+
+For the feature, we could use full 30 days data or use statistics as we selected games with full 30 days. Hence, we made two feature data, x1 and x2. x1 with full 30 days and x2 with statistics of 30 days
+```{r}
+df_x1 <- df_x
+
+# create day index from 1 to 30
+df_x1$day <- as.integer(df_x1$observed_at - start_date) + 1
+
+# remove date column
+df_x1$observed_at <- NULL
+
+# convert long format to wide format
+df_x1 <- reshape(df_x1, idvar = "app_id", timevar = "day", direction = "wide")
+
+# rename columns
+colnames(df_x1) <- sub("players\\.", "day_", colnames(df_x1))
+
+# sort columns by day
+df_x1 <- df_x1[, c("app_id", paste0("day_", 1:30))]
+
+#View(df_x1)
+```
+
+For statistics, we chose avg_players, cv to handle the imbalance by number of players, relative_slope also to handle imbalance, zero_percent for percentage of number of 0 users, recent_7d_avg.
+```{r}
+game_history_x <- split(df_x, df_x$app_id)
+
+df_x2 <- data.frame()
+
+for (game in game_history_x){
+  game <- game[order(game$observed_at),]
+  
+  day_index <- 0:29
+  players <- game$players
+
+  # avg_players
+  avg_players <- mean(players)
+  
+  # recent_7d_avg.
+  recent_7d_avg <- mean(players[24:30])
+  
+  abs_slope <- unname(coef(lm(players ~ day_index))[2])
+
+  df_x2 <- rbind(df_x2, data.frame(
+    app_id = game$app_id[1],
+
+    avg_players = avg_players,
+    
+    # cv_players, NA_real_ for division by 0
+    cv_players = ifelse(avg_players > 0, sd(players)/avg_players,
+                        NA_real_),
+    
+    # relative_slope, NA_real_ for division by 0
+    relative_slope = ifelse(avg_players > 0, abs_slope/avg_players,
+                            NA_real_),
+    # zero_percent
+    zero_percent = mean(players==0) * 100,
+    
+    # recent_7d_avg
+    recent_7d_avg = recent_7d_avg
+  ))
+}
+#View(df_x2)
+```
+
+
+Merge datasets
+```{r}
+# merge with x1
+df1 <- merge(df_x1, df_y, by="app_id")
+
+# merge with x2
+df2 <- merge(df_x2, df_y, by="app_id")
+```
+
+Check if dim is correct
+```{r}
+dim(df1)
+dim(df2)
+```
+rows are same which is expected
+30days+app_id+target, 5 statistics+app_id+target
+
+save the data in semi_processed
+```{r}
+# full 30 days
+write.csv(df1,"../../data/semi_processed/df_full30.csv", row.names = FALSE)
+
+# statistics
+write.csv(df2,"../../data/semi_processed/df_statistics.csv", row.names = FALSE)
+```
+
+
+
+
+

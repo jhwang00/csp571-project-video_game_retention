@@ -1,0 +1,793 @@
+---
+title: "Merge multi-hot encoded data and processed steamidx_player_history data"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-29"
+output: html_document
+---
+
+```{r}
+library(readr)
+options(scipen = 999)
+```
+
+
+```{r}
+merged_full30 <- read.csv("../../data/processed/merged_full30.csv")
+merged_statistics <- read.csv("../../data/processed/merged_statistics.csv")
+```
+
+
+```{r}
+dim(merged_statistics)
+```
+
+Before exploring the data we split into train and test
+```{r}
+set.seed(42)
+
+# Shuffle the dataset
+n <- nrow(merged_statistics)
+shuffled_data <- merged_statistics[sample(seq_len(n)), ]
+
+# Calculate training set size
+n_train <- floor(n * 0.8)
+
+# Split the dataset
+train <- shuffled_data[1:n_train, ]
+test <- shuffled_data[(n_train + 1):n, ]
+
+# Reset row indices
+rownames(train) <- NULL
+rownames(test) <- NULL
+```
+
+```{r}
+nrow(train)
+nrow(test)
+```
+We only have 417 data. For the training we will use 5 fold.
+
+Since RelaseDate is not in numeric, change to date
+```{r}
+names(train)[!sapply(train, is.numeric)]
+```
+
+```{r}
+train$ReleaseDate <- as.Date(train$ReleaseDate)
+test$ReleaseDate <- as.Date(test$ReleaseDate)
+```
+
+
+```{r}
+names(train)
+```
+
+Double check whether there is constant feature
+```{r}
+constant_cols <- names(train)[sapply(train, function(x) length(unique(x)) == 1)]
+
+constant_cols
+```
+
+
+```{r}
+pairs(train[,c(2:11, 75:79)])
+```
+User scores seems to have all 0 values
+
+
+
+```{r}
+names(train[,c(2:11, 75:79)])
+```
+
+
+
+```{r}
+log_cols <- c(
+  "Estimated.owners",
+  "Required.age",
+  "Price",
+  "Discount",
+  "DLC.count",
+  "Achievements",
+  "Recommendations",
+  "ReleaseDate",
+  "PositiveReviews",
+  "NegativeReviews",
+  "avg_players",
+  "recent_7d_avg",
+  "target_avg_players_7d"
+)
+
+par(mfrow = c(3, 5))
+
+for (col in log_cols) {
+  hist(train[[col]],
+       main = col,
+       xlab = col,
+       breaks = 30)
+}
+
+par(mfrow = c(1, 1))
+```
+Since most of the features are skewed, we will explore baseline linear model with and without log transform.
+
+Remove AppID as it is unique value
+```{r}
+train_lm <- train
+train_lm$AppID <- NULL
+```
+
+# 1. Baseline: linear regression
+```{r}
+k <- 5
+n <- nrow(train_lm)
+
+folds <- sample(rep(1:k, length.out = n))
+
+table(folds)
+```
+
+```{r}
+results <- data.frame(
+  Fold = 1:k,
+  MAE = rep(0, k),
+  RMSE = rep(0, k),
+  R2 = rep(0, k)
+)
+
+for (i in 1:k) {
+
+  # Split training and validation data
+  fold_train <- train_lm[folds != i, ]
+  fold_val <- train_lm[folds == i, ]
+
+  # Train linear regression model
+  model <- lm(
+    target_avg_players_7d ~ .,
+    data = fold_train
+  )
+
+  # Predict validation data
+  pred <- predict(model, newdata = fold_val)
+  actual <- fold_val$target_avg_players_7d
+
+  # Calculate evaluation metrics
+  results$MAE[i] <- mean(abs(actual - pred))
+
+  results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+  results$R2[i] <- 1 - 
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+results
+```
+
+```{r}
+summary(model)
+```
+One thing interesting is Category_Single.player and Tag_Singleplayer have opposite coefficient.
+
+```{r}
+# Mean performance
+colMeans(results[, -1])
+
+# Standard deviation of performance
+sapply(results[, -1], sd) 
+```
+Few reviews, recommendation, categories, tags, and not all but some user related statistics are shown important features
+
+
+# 2. Linear regression with target log transformation
+As we can see in the plot, most targets are gathered in small range. We will use log transform to target and see how it will help the model.
+```{r}
+summary(train$target_avg_players_7d)
+
+hist(
+  train$target_avg_players_7d,
+  breaks = 30,
+  main = "Distribution of Target Variable",
+  xlab = "Average Players in Next 7 Days"
+)
+
+boxplot(
+  merged_statistics$target_avg_players_7d,
+  main = "Target Variable"
+)
+```
+
+```{r}
+par(mfrow = c(1, 2))
+
+hist(
+  merged_statistics$target_avg_players_7d,
+  breaks = 30,
+  main = "Original Target",
+  xlab = "Average Players"
+)
+
+hist(
+  log1p(merged_statistics$target_avg_players_7d),
+  breaks = 30,
+  main = "Log-transformed Target",
+  xlab = "Log Average Players"
+)
+
+par(mfrow = c(1, 1))
+```
+After the log transformation, target value got less concentrated, which might help prediction.
+
+```{r}
+target_log_model <- train_lm
+
+target_log_model$target_avg_players_7d <- log1p(target_log_model$target_avg_players_7d)
+```
+
+we use expm1 to convert back to original scale to compare with the baseline
+```{r}
+results_target_log <- data.frame(
+  Fold = 1:k,
+  MAE = rep(0, k),
+  RMSE = rep(0, k),
+  R2 = rep(0, k)
+)
+
+for (i in 1:k) {
+
+  # Split training and validation data
+  fold_train <- target_log_model[folds != i, ]
+  fold_val <- target_log_model[folds == i, ]
+
+  # Train linear regression model
+  model <- lm(
+    target_avg_players_7d ~ .,
+    data = fold_train
+  )
+
+  # Predict validation data
+  pred <- expm1(predict(model, newdata = fold_val))
+  actual <- expm1(fold_val$target_avg_players_7d)
+
+  # Calculate evaluation metrics
+  results_target_log$MAE[i] <- mean(abs(actual - pred))
+
+  results_target_log$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+  results_target_log$R2[i] <- 1 - 
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+results_target_log
+```
+
+```{r}
+# Mean performance
+colMeans(results_target_log[, -1])
+
+# Standard deviation of performance
+sapply(results_target_log[, -1], sd) 
+```
+The model become highly unstable and worse. Only changing the target could be a problem. Try transforming other skewed features.
+
+
+# 3. Linear regression log transform
+For the feature log transform, we choose estimated.owners, Price, DLC.count, Achievements, Recommendations, PositiveReviews, NegativeReviews, avg_players, recent_7d_avg
+
+```{r}
+both_log_model <- train_lm
+
+log_cols <- c(
+  "Estimated.owners",
+  "Price",
+  "DLC.count",
+  "Achievements",
+  "Recommendations",
+  "PositiveReviews",
+  "NegativeReviews",
+  "avg_players",
+  "recent_7d_avg",
+  "target_avg_players_7d"
+)
+
+for (col in log_cols) {
+  both_log_model[[col]] <- log1p(both_log_model[[col]])
+}
+```
+
+```{r}
+results_both_log <- data.frame(
+  Fold = 1:k,
+  MAE = rep(0, k),
+  RMSE = rep(0, k),
+  R2 = rep(0, k)
+)
+
+for (i in 1:k) {
+
+  # Split training and validation data
+  fold_train <- both_log_model[folds != i, ]
+  fold_val <- both_log_model[folds == i, ]
+
+  # Train linear regression model
+  model <- lm(
+    target_avg_players_7d ~ .,
+    data = fold_train
+  )
+
+  # Predict validation data
+  pred <- expm1(predict(model, newdata = fold_val))
+  actual <- expm1(fold_val$target_avg_players_7d)
+
+  # Calculate evaluation metrics
+  results_both_log$MAE[i] <- mean(abs(actual - pred))
+
+  results_both_log$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+  results_both_log$R2[i] <- 1 - 
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+results_both_log
+```
+
+```{r}
+summary(model)
+```
+
+
+```{r}
+# Mean performance
+colMeans(results_both_log[, -1])
+
+# Standard deviation of performance
+sapply(results_both_log[, -1], sd) 
+```
+The result became stable compared to 2nd model but still no improvement compared to baseline model. After changing both features and target to log scale, p-value of categories, genre, and tags got higher and last 5 user related features became important.
+To further inspect about the features, we try ridge, lasso and elastic net.
+
+
+# 4. Ridge Regression
+
+```{r}
+library(glmnet)
+```
+
+```{r}
+x <- model.matrix(
+  target_avg_players_7d ~ .,
+  data = train_lm
+)[, -1]
+
+y <- train_lm$target_avg_players_7d
+```
+
+```{r}
+ridge_model <- cv.glmnet(
+  x = x,
+  y = y,
+  alpha = 0,
+  foldid = folds,
+  standardize = TRUE,
+  keep = TRUE
+)
+```
+
+```{r}
+ridge_model$lambda.min
+ridge_model$lambda.1se
+
+plot(ridge_model)
+```
+
+```{r}
+# Find the index of the optimal lambda
+lambda_idx <- which(
+  ridge_model$lambda == ridge_model$lambda.min
+)
+
+# Extract out-of-fold predictions
+ridge_pred <- ridge_model$fit.preval[, lambda_idx]
+
+ridge_results <- data.frame(
+  Fold = 1:k,
+  MAE = rep(0, k),
+  RMSE = rep(0, k),
+  R2 = rep(0, k)
+)
+
+for (i in 1:k) {
+
+  actual <- y[folds == i]
+  pred <- ridge_pred[folds == i]
+
+  ridge_results$MAE[i] <- mean(abs(actual - pred))
+
+  ridge_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+  ridge_results$R2[i] <- 1 -
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+ridge_results
+
+colMeans(ridge_results[, -1])
+sapply(ridge_results[, -1], sd)
+```
+
+```{r}
+coef(ridge_model, s = "lambda.min")
+```
+
+https://scikit-learn.org/stable/auto_examples/inspection/plot_linear_model_coefficient_interpretation.html
+We multiplying the coefficients by the standard deviation of the related feature to reduce all the coefficients to the same unit of measure.
+```{r}
+x_full <- model.matrix(
+  target_avg_players_7d ~ .,
+  data = train_lm
+)[, -1]
+
+y <- train_lm$target_avg_players_7d
+
+get_importance <- function(model, x, y) {
+
+  # Extract coefficients
+  coefficients <- as.matrix(
+    coef(model, s = "lambda.min")
+  )
+
+  # Remove intercept
+  coefficients <- coefficients[-1, 1]
+
+  # Calculate standardized coefficients
+  std_coef <- coefficients *
+    apply(x[, names(coefficients), drop = FALSE], 2, sd) / sd(y)
+
+  # Create importance table
+  importance <- data.frame(
+    Feature = names(coefficients),
+    Coefficient = coefficients,
+    Standardized = std_coef,
+    Importance = abs(std_coef)
+  )
+
+  # Sort by importance
+  importance <- importance[
+    order(importance$Importance, decreasing = TRUE),
+  ]
+
+  rownames(importance) <- NULL
+
+  return(importance)
+}
+
+ridge_importance <- get_importance(
+  ridge_model, x_full, y
+)
+
+ridge_importance
+```
+Ridge did not showed improved performance but classified recent_7d_avg, avg_players, PositiveReview, NegativeReviews features as important.
+
+
+# 5. Lasso Regression
+```{r}
+x <- model.matrix(
+  target_avg_players_7d ~ .,
+  data = train_lm
+)[, -1]
+
+y <- train_lm$target_avg_players_7d
+```
+
+```{r}
+lasso_model <- cv.glmnet(
+  x = x,
+  y = y,
+  alpha = 1,
+  foldid = folds,
+  standardize = TRUE,
+  keep = TRUE
+)
+```
+
+```{r}
+lasso_model$lambda.min
+lasso_model$lambda.1se
+
+plot(lasso_model)
+```
+
+```{r}
+# Find the index of the optimal lambda
+lambda_idx <- which(
+  lasso_model$lambda == lasso_model$lambda.min
+)
+
+# Extract out-of-fold predictions
+lasso_pred <- lasso_model$fit.preval[, lambda_idx]
+
+lasso_results <- data.frame(
+  Fold = 1:k,
+  MAE = rep(0, k),
+  RMSE = rep(0, k),
+  R2 = rep(0, k)
+)
+
+for (i in 1:k) {
+
+  actual <- y[folds == i]
+  pred <- lasso_pred[folds == i]
+
+  lasso_results$MAE[i] <- mean(abs(actual - pred))
+
+  lasso_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+  lasso_results$R2[i] <- 1 -
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+lasso_results
+
+colMeans(lasso_results[, -1])
+sapply(lasso_results[, -1], sd)
+```
+
+```{r}
+coef(lasso_model, s = "lambda.min")
+```
+
+```{r}
+lasso_importance <- get_importance(lasso_model, x_full, y)
+
+lasso_importance
+```
+Lasso chose recent_7d_avg as most important variable and low importance to other variables.
+
+
+# 6. ElasticNet
+```{r}
+elastic_model <- cv.glmnet(
+  x = x,
+  y = y,
+  alpha = 0.5,
+  foldid = folds,
+  standardize = TRUE,
+  keep = TRUE
+)
+```
+
+```{r}
+elastic_model$lambda.min
+elastic_model$lambda.1se
+
+plot(elastic_model)
+```
+
+```{r}
+# Find the index of the optimal lambda
+elastic_idx <- which(
+  elastic_model$lambda == elastic_model$lambda.min
+)
+
+# Extract out-of-fold predictions
+elastic_pred <- elastic_model$fit.preval[, elastic_idx]
+
+elastic_results <- data.frame(
+  Fold = 1:k,
+  MAE = rep(0, k),
+  RMSE = rep(0, k),
+  R2 = rep(0, k)
+)
+
+for (i in 1:k) {
+
+  actual <- y[folds == i]
+  pred <- elastic_pred[folds == i]
+
+  elastic_results$MAE[i] <- mean(abs(actual - pred))
+
+  elastic_results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+  elastic_results$R2[i] <- 1 -
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+elastic_results
+
+colMeans(elastic_results[, -1])
+sapply(elastic_results[, -1], sd)
+```
+
+```{r}
+coef(elastic_model, s = "lambda.min")
+```
+
+```{r}
+elastic_importance <- get_importance(elastic_model, x_full, y)
+
+elastic_importance
+```
+Elasticnet chose recent_7d_avg and avg_players as most important features
+Every values including genre, categories, and tags have no or little contribution to predict players.
+This is understandable as consecutive 30days are used to predict the next connected 5 day players.
+
+For linear regression: Price, NegativeReviews, Category_Family.Sharing, Category_Steam.Trading.Cards, Category_Adjustable.Difficulty , Tag_Singleplayer, Tag_3D, Category_Save.Anytime, Category_Single.player  
+For ridge: recent_7d_avg, avg_players, PositiveReview, NegativeReviews
+For lasso: recent_7d_avg
+For elastic: recent_7d_avg, avg_players
+
+# 7 comparison between top1, top3, and top5
+For the final test we will use Lasso as it won 2nd place for MAE and 1st place for RMSE
+Since "recent_7d_avg" got most of the importance andstandardized value, we will try for top1, top3, and top5 variables
+```{r}
+features_1 <- c(
+  "recent_7d_avg"
+)
+
+features_3 <- c(
+  "recent_7d_avg",
+  "PositiveReviews",
+  "NegativeReviews"
+)
+
+features_5 <- c(
+  "recent_7d_avg",
+  "PositiveReviews",
+  "NegativeReviews",
+  "Recommendations",
+  "cv_players"
+)
+```
+
+```{r}
+x_1 <- x_full[, features_1, drop = FALSE]
+x_3 <- x_full[, features_3, drop = FALSE]
+x_5 <- x_full[, features_5, drop = FALSE]
+
+# glmnet requires at least two predictor columns
+x_1 <- cbind(x_1, dummy = 0)
+```
+
+```{r}
+lasso_1 <- cv.glmnet(
+  x = x_1,
+  y = y,
+  alpha = 1,
+  foldid = folds,
+  standardize = TRUE,
+  keep = TRUE
+)
+
+lasso_3 <- cv.glmnet(
+  x = x_3,
+  y = y,
+  alpha = 1,
+  foldid = folds,
+  standardize = TRUE,
+  keep = TRUE
+)
+
+lasso_5 <- cv.glmnet(
+  x = x_5,
+  y = y,
+  alpha = 1,
+  foldid = folds,
+  standardize = TRUE,
+  keep = TRUE
+)
+```
+
+```{r}
+evaluate_lasso <- function(model, y, folds) {
+
+  # Extract out-of-fold predictions
+  lambda_idx <- which(
+    model$lambda == model$lambda.min
+  )
+
+  predictions <- model$fit.preval[, lambda_idx]
+
+  k <- length(unique(folds))
+
+  # Validate predictions
+  stopifnot(
+    length(predictions) == length(y),
+    length(y) == length(folds),
+    all(is.finite(predictions))
+  )
+
+  results <- data.frame(
+    Fold = 1:k,
+    MAE = rep(0, k),
+    RMSE = rep(0, k),
+    R2 = rep(0, k)
+  )
+
+  for (i in 1:k) {
+
+    actual <- y[folds == i]
+    pred <- predictions[folds == i]
+
+    results$MAE[i] <- mean(abs(actual - pred))
+
+    results$RMSE[i] <- sqrt(mean((actual - pred)^2))
+
+    results$R2[i] <- 1 -
+      sum((actual - pred)^2) /
+      sum((actual - mean(actual))^2)
+  }
+
+  return(results)
+}
+```
+
+```{r}
+lasso_1_results <- evaluate_lasso(lasso_1, y, folds)
+lasso_3_results <- evaluate_lasso(lasso_3, y, folds)
+lasso_5_results <- evaluate_lasso(lasso_5, y, folds)
+
+colMeans(lasso_1_results[, -1])
+colMeans(lasso_3_results[, -1])
+colMeans(lasso_5_results[, -1])
+```
+The result shows that adding features makes additional noise
+We will use 1 variable for test
+
+
+# 8 test set
+```{r}
+x_test_1 <- as.matrix(
+  test[, features_1, drop = FALSE]
+)
+
+# Match the training matrix
+x_test_1 <- cbind(x_test_1, dummy = 0)
+
+y_test <- test$target_avg_players_7d
+
+pred_lasso <- as.numeric(
+  predict(
+    lasso_1,
+    newx = x_test_1,
+    s = "lambda.min"
+  )
+)
+
+pred_baseline <- test$recent_7d_avg
+```
+
+```{r}
+evaluate_test <- function(actual, pred) {
+
+  MAE <- mean(abs(actual - pred))
+
+  RMSE <- sqrt(mean((actual - pred)^2))
+
+  R2 <- 1 -
+    sum((actual - pred)^2) /
+    sum((actual - mean(actual))^2)
+
+  return(c(MAE = MAE, RMSE = RMSE, R2 = R2))
+}
+
+test_results <- rbind(
+  Baseline = evaluate_test(y_test, pred_baseline),
+  Lasso_1 = evaluate_test(y_test, pred_lasso)
+)
+
+test_results
+```
+
+
+
+
+
+
