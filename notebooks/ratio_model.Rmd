@@ -1,0 +1,968 @@
+---
+title: "Predicting Mature Player-Base Ratio"
+output: html_notebook
+---
+
+## Load and Split Dataset.
+
+```{r}
+library(readr)
+library(glmnet)
+
+df <- read_csv("../data/processed/matured_ratio_model.csv")
+
+dim(df)
+summary(df$matured_ratio)
+sum(is.na(df))
+```
+
+```{r}
+set.seed(1)
+
+# Randomly select 80% of rows for training
+train_idx <- sample(seq_len(nrow(df)),size = floor(0.8 * nrow(df)))
+
+df_train <- df[train_idx, ]
+df_test <- df[-train_idx, ]
+
+x_train <- as.matrix(df_train[, names(df_train) != "matured_ratio"])
+x_test <- as.matrix(df_test[, names(df_test) != "matured_ratio"])
+y_train <- df_train$matured_ratio
+y_test <- df_test$matured_ratio
+
+cat("Train observations:", nrow(df_train), "\n")
+cat("Test observations:", nrow(df_test), "\n")
+```
+
+## Evaluation Helper Function
+
+Using RMSE and MAE because it's more interpertable then MSE
+```{r}
+evaluate <- function(actual, predicted) {
+
+  rmse <- sqrt(mean((actual - predicted)^2))
+
+  mae <- mean(abs(actual - predicted))
+
+  r2 <- 1 - sum((actual - predicted)^2) /
+    sum((actual - mean(actual))^2)
+
+  return(c(
+    RMSE = rmse,
+    MAE = mae,
+    R2 = r2
+  ))
+}
+```
+
+
+## Getting Baseline.
+```{r}
+baseline_mean <- mean(y_train)
+
+# Predict the same value for every test observation
+baseline_pred <- rep(baseline_mean, length(y_test))
+
+baseline_results <- evaluate(
+  y_test,
+  baseline_pred
+)
+
+baseline_results
+```
+
+
+```{r}
+# Table to keep track of model performance. Useful for comparison later
+model_results <- data.frame(
+  Model = "Mean Baseline",
+  RMSE = baseline_results["RMSE"],
+  MAE = baseline_results["MAE"],
+  R2 = baseline_results["R2"],
+  row.names = NULL
+)
+
+model_results
+```
+On average we are off by 20.03% according to MAE and RMSE tells us the standard deviation of the unexplained variance of 23.28%
+
+## Lasso or Ridge?
+We have a lot of predictors, regularization would help us handle weaker predictors.
+```{r}
+set.seed(1)
+
+# Random 10
+foldid <- sample(
+  rep(1:10, length.out = nrow(x_train))
+)
+```
+
+```{r}
+ridge_cv <- cv.glmnet(
+  x_train,
+  y_train,
+  alpha = 0, # 0 = ridge
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+```
+
+```{r}
+plot(ridge_cv)
+
+ridge_cv$lambda.min # lambda of lowest CV error
+
+# Largest lambda within one standard error of the minimum
+ridge_cv$lambda.1se
+```
+
+
+```{r}
+lasso_cv <- cv.glmnet(
+  x_train,
+  y_train,
+  alpha = 1, # 1 = Lasso
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+```
+
+```{r}
+plot(lasso_cv)
+
+lasso_cv$lambda.min
+
+# Largest lambda within one standard error of the minimum
+lasso_cv$lambda.1se
+```
+
+```{r}
+cv_results <- data.frame(
+  Model = c("Ridge", "Lasso"),
+  Lambda = c(
+    ridge_cv$lambda.min,
+    lasso_cv$lambda.min
+  ),
+  CV_RMSE = c(
+    sqrt(min(ridge_cv$cvm)),
+    sqrt(min(lasso_cv$cvm))
+  )
+)
+
+cv_results
+```
+Lasso performs better a little
+
+```{r}
+ridge_pred <- as.numeric(
+  predict(ridge_cv, newx = x_test, s = "lambda.min")
+)
+
+lasso_pred <- as.numeric(
+  predict(lasso_cv, newx = x_test, s = "lambda.min")
+)
+
+ridge_results <- evaluate(y_test, ridge_pred)
+lasso_results <- evaluate(y_test, lasso_pred)
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Ridge",
+    RMSE = ridge_results["RMSE"],
+    MAE = ridge_results["MAE"],
+    R2 = ridge_results["R2"],
+    row.names = NULL
+  ),
+  data.frame(
+    Model = "Lasso",
+    RMSE = lasso_results["RMSE"],
+    MAE = lasso_results["MAE"],
+    R2 = lasso_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+
+```{r}
+plot(
+  y_test,
+  lasso_pred,
+  main = "Lasso: Predicted vs True",
+  xlab = "True",
+  ylab = "Predicted",
+  pch = 19,
+  col = "steelblue",
+  xlim = range(c(y_test, lasso_pred)),
+  ylim = range(c(y_test, lasso_pred)),
+  asp = 1
+)
+
+abline(a = 0, b = 1, col = "red", lty = 2)
+```
+```{r}
+lasso_residuals <- y_test - lasso_pred
+
+summary(lasso_residuals)
+```
+
+```{r}
+plot(
+  lasso_pred,
+  lasso_residuals,
+  main = "Lasso: Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(lasso_pred, lasso_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+The residual plot shows a little pattern of non-linearity. I also see a slight funnel shape to the slop, which could indicate non-constant variance in errors or heteroscedasticity (Page 96 of the book). Solution offered by the book include: using a concave function on Y (log or square root) or to fit our model by weighted least squares. We will try both and then move to polynomial lasso for dealing with non-linearity. 
+
+## Transforming Response Variable (sqrt(Y))
+
+```{r}
+y_train_sqrt <- sqrt(y_train)
+```
+
+Check how the transformation changes the distribution of Y.
+```{r}
+par(mfrow = c(1, 2))
+
+hist(y_train,
+     main = "Original Response",
+     xlab = "Matured Ratio",
+     col = "steelblue")
+
+hist(y_train_sqrt,
+     main = "Transformed Response",
+     xlab = "Square Root of Matured Ratio",
+     col = "steelblue")
+
+par(mfrow = c(1, 1))
+```
+
+```{r}
+lasso_sqrt_cv <- cv.glmnet(
+  x_train,
+  y_train_sqrt,
+  alpha = 1,
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+
+plot(lasso_sqrt_cv)
+
+lasso_sqrt_cv$lambda.min
+```
+
+```{r}
+lasso_sqrt_pred_transformed <- as.numeric(
+  predict(
+    lasso_sqrt_cv,
+    newx = x_test,
+    s = "lambda.min"
+  )
+)
+
+# have to reverse the transformation
+lasso_sqrt_pred <- pmax(lasso_sqrt_pred_transformed, 0)^2
+```
+
+```{r}
+lasso_sqrt_results <- evaluate(
+  y_test,
+  lasso_sqrt_pred
+)
+
+lasso_sqrt_results
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Square Root Lasso",
+    RMSE = lasso_sqrt_results["RMSE"],
+    MAE = lasso_sqrt_results["MAE"],
+    R2 = lasso_sqrt_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+
+```{r}
+plot(
+  y_test,
+  lasso_sqrt_pred,
+  main = "Square Root Lasso: Predicted vs True ",
+  xlab = "True",
+  ylab = "Predicted",
+  pch = 19,
+  col = "steelblue",
+  xlim = range(c(y_test, lasso_sqrt_pred)),
+  ylim = range(c(y_test, lasso_sqrt_pred)),
+  asp = 1
+)
+
+abline(0, 1, col = "red", lty = 2)
+```
+
+```{r}
+lasso_sqrt_residuals <- y_test - lasso_sqrt_pred
+
+plot(
+  lasso_sqrt_pred,
+  lasso_sqrt_residuals,
+  main = "Square Root Lasso:  Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(lasso_sqrt_pred, lasso_sqrt_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+
+```{r}
+plot(
+  lasso_sqrt_pred_transformed,
+  sqrt(y_test) - lasso_sqrt_pred_transformed,
+  main = "Residuals on Transformed Scale",
+  xlab = "Predicted Square Root of Y",
+  ylab = "Transformed Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+```
+I think the funnel shape is less visible here but our performance is a little worse. I want to try fitting the model by weighted least square as an alternative to handling heteroscedasticity. However, I believe non-linearity might be the real issue. 
+
+## Weighted Least Square Lasso
+
+Estimating error variance using out-of-fold prediction 
+```{r}
+lambda_idx <- which.min(lasso_cv$cvm)
+
+lasso_train_pred <- lasso_cv$fit.preval[, lambda_idx]
+
+lasso_train_residuals <- y_train - lasso_train_pred
+
+plot(
+  lasso_train_pred,
+  lasso_train_residuals^2,
+  main = "Lasso: Squared Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Squared Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+lines(
+  lowess(lasso_train_pred, lasso_train_residuals^2),
+  col = "darkorange",
+  lwd = 2
+)
+```
+Was expecting a funnel shape where data gets more spread out as the predicted increase, but shape is more like a mountain. 
+```{r}
+variance_model <- lm(
+  log(lasso_train_residuals^2 + 1e-6) ~ lasso_train_pred
+)
+```
+
+```{r}
+variance_model_quad <- lm(
+  log(lasso_train_residuals^2 + 1e-6) ~
+    lasso_train_pred + I(lasso_train_pred^2)
+)
+```
+
+```{r}
+summary(variance_model)
+summary(variance_model_quad)
+
+anova(variance_model, variance_model_quad)
+```
+
+```{r}
+estimated_variance <- exp(fitted(variance_model_quad))
+
+summary(estimated_variance)
+```
+
+```{r}
+weights_train <- 1 / estimated_variance
+
+summary(weights_train)
+```
+
+```{r}
+# normalized weight
+weights_train <- weights_train / mean(weights_train)
+summary(weights_train)
+```
+
+```{r}
+plot(
+  lasso_train_pred,
+  weights_train,
+  main = "Observation Weights vs Predicted",
+  xlab = "Predicted Matured Ratio",
+  ylab = "Observation Weight",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 1, col = "red", lty = 2)
+```
+
+```{r}
+weighted_lasso_cv <- cv.glmnet(
+  x_train,
+  y_train,
+  alpha = 1,
+  weights = weights_train,
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+
+plot(weighted_lasso_cv)
+```
+
+```{r}
+weighted_lasso_pred <- as.numeric(
+  predict(
+    weighted_lasso_cv,
+    newx = x_test,
+    s = "lambda.min"
+  )
+)
+
+weighted_lasso_results <- evaluate(
+  y_test,
+  weighted_lasso_pred
+)
+
+weighted_lasso_results
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Weighted Lasso",
+    RMSE = weighted_lasso_results["RMSE"],
+    MAE = weighted_lasso_results["MAE"],
+    R2 = weighted_lasso_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+```{r}
+plot(
+  y_test,
+  weighted_lasso_pred,
+  main = "Weighted Lasso: Predicted vs Actual",
+  xlab = "Actual Matured Ratio",
+  ylab = "Predicted Matured Ratio",
+  pch = 19,
+  col = "steelblue",
+  xlim = range(c(y_test, weighted_lasso_pred)),
+  ylim = range(c(y_test, weighted_lasso_pred)),
+  asp = 1
+)
+
+abline(a = 0, b = 1, col = "red", lty = 2)
+```
+
+
+```{r}
+weighted_lasso_residuals <- y_test - weighted_lasso_pred
+
+plot(
+  weighted_lasso_pred,
+  weighted_lasso_residuals,
+  main = "Weighted Lasso: Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(weighted_lasso_pred, weighted_lasso_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+With the weighted lasso we get an improvement in RMSE and R^2 but MAE performed a little worse. The fact that RMSE decreased when MAE increased suggests that weighting may have reduced some larger prediction errors at the expense of smaller errors. Next let's try handle the non-linearity issue, by fitting a polynomial lasso regression.
+
+```{r}
+# find the continuous predictors
+continuous_cols <- apply(x_train,2,function(x) length(unique(x)) > 2)
+
+names(continuous_cols[continuous_cols])
+```
+
+```{r}
+# use the continuous columns to create our polynomial features
+x_train_squared <- x_train[, continuous_cols, drop = FALSE]^2
+
+x_test_squared <- x_test[, continuous_cols, drop = FALSE]^2
+
+# rename 
+colnames(x_train_squared) <- paste0(
+  colnames(x_train_squared), "_squared"
+)
+
+colnames(x_test_squared) <- paste0(
+  colnames(x_test_squared), "_squared"
+)
+
+# combine
+x_train_poly <- cbind(x_train, x_train_squared)
+
+x_test_poly <- cbind(x_test, x_test_squared)
+```
+
+```{r}
+dim(x_train)
+dim(x_train_poly)
+
+dim(x_test)
+dim(x_test_poly)
+```
++ 10
+
+```{r}
+poly_lasso_cv <- cv.glmnet(
+  x_train_poly,
+  y_train,
+  alpha = 1,
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+
+plot(poly_lasso_cv)
+
+poly_lasso_cv$lambda.min
+```
+
+```{r}
+data.frame(
+  Model = c("Lasso", "Polynomial Lasso"),
+  CV_RMSE = c(
+    sqrt(min(lasso_cv$cvm)),
+    sqrt(min(poly_lasso_cv$cvm))
+  )
+)
+```
+
+```{r}
+poly_lasso_pred <- as.numeric(
+  predict(
+    poly_lasso_cv,
+    newx = x_test_poly,
+    s = "lambda.min"
+  )
+)
+```
+
+```{r}
+poly_lasso_results <- evaluate(
+  y_test,
+  poly_lasso_pred
+)
+
+poly_lasso_results
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Polynomial Lasso",
+    RMSE = poly_lasso_results["RMSE"],
+    MAE = poly_lasso_results["MAE"],
+    R2 = poly_lasso_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+
+```{r}
+plot(
+  y_test,
+  poly_lasso_pred,
+  main = "Polynomial Lasso: Predicted vs True",
+  xlab = "True",
+  ylab = "Predicted",
+  pch = 19,
+  col = "steelblue",
+  xlim = range(c(y_test, poly_lasso_pred)),
+  ylim = range(c(y_test, poly_lasso_pred)),
+  asp = 1
+)
+
+abline(0, 1, col = "red", lty = 2)
+```
+```{r}
+poly_lasso_residuals <- y_test - poly_lasso_pred
+
+plot(
+  poly_lasso_pred,
+  poly_lasso_residuals,
+  main = "Polynomial Lasso: Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(poly_lasso_pred, poly_lasso_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+
+```{r}
+#Selected polynomial feature
+poly_coef <- as.matrix(
+  coef(poly_lasso_cv, s = "lambda.min")
+)
+
+selected_squared <- poly_coef[
+  grepl("_squared$", rownames(poly_coef)) &
+    poly_coef[, 1] != 0,
+  ,
+  drop = FALSE
+]
+
+selected_squared
+```
+Polynomial Lasso regression improved all three evaluation metric. Supporting our claim that non-linearity was a reason for the originals model limitation. The improvement is small, and the residual plot continues to show a non-linear pattern. Second-degree polynomial terms may not be flexible enough to capture all the relationship. I will combine weighted lasso and polynomial, to see if we can benefit from the individual performance improvement from the two model. 
+
+```{r}
+poly_lambda_idx <- which.min(poly_lasso_cv$cvm)
+
+poly_train_pred <- poly_lasso_cv$fit.preval[, poly_lambda_idx]
+
+poly_train_residuals <- y_train - poly_train_pred
+
+poly_variance_model_quad <- lm(
+  log(poly_train_residuals^2 + 1e-6) ~
+    poly_train_pred + I(poly_train_pred^2)
+)
+
+poly_estimated_variance <- exp(
+  fitted(poly_variance_model_quad)
+)
+
+poly_weights_train <- 1 / poly_estimated_variance
+
+poly_weights_train <- poly_weights_train /
+  mean(poly_weights_train)
+
+summary(poly_weights_train)
+```
+
+```{r}
+plot(
+  poly_train_pred,
+  poly_weights_train,
+  main = "Polynomial Lasso: Observation Weights",
+  xlab = "Predicted",
+  ylab = "Weight",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 1, col = "red", lty = 2)
+```
+
+```{r}
+weighted_poly_lasso_cv <- cv.glmnet(
+  x_train_poly,
+  y_train,
+  alpha = 1,
+  weights = poly_weights_train,
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+
+plot(weighted_poly_lasso_cv)
+```
+
+```{r}
+weighted_poly_lasso_pred <- as.numeric(
+  predict(
+    weighted_poly_lasso_cv,
+    newx = x_test_poly,
+    s = "lambda.min"
+  )
+)
+```
+
+```{r}
+weighted_poly_lasso_results <- evaluate(
+  y_test,
+  weighted_poly_lasso_pred
+)
+
+weighted_poly_lasso_results
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Weighted Polynomial Lasso",
+    RMSE = weighted_poly_lasso_results["RMSE"],
+    MAE = weighted_poly_lasso_results["MAE"],
+    R2 = weighted_poly_lasso_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+
+```{r}
+plot(
+  y_test,
+  weighted_poly_lasso_pred,
+  main = "Weighted Polynomial Lasso: Predicted vs Actual",
+  xlab = "Actual",
+  ylab = "Predicted",
+  pch = 19,
+  col = "steelblue",
+  xlim = range(c(y_test, weighted_poly_lasso_pred)),
+  ylim = range(c(y_test, weighted_poly_lasso_pred)),
+  asp = 1
+)
+
+abline(0, 1, col = "red", lty = 2)
+```
+
+```{r}
+weighted_poly_lasso_residuals <-
+  y_test - weighted_poly_lasso_pred
+
+plot(
+  weighted_poly_lasso_pred,
+  weighted_poly_lasso_residuals,
+  main = "Weighted Polynomial Lasso: Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(
+    weighted_poly_lasso_pred,
+    weighted_poly_lasso_residuals
+  ),
+  col = "darkorange",
+  lwd = 2
+)
+```
+Improvement is marginal and residual plots looks similar to the rest. I am thinking of maybe increasing the degree of polynomial before trying other models.
+
+## 3rd Degree poly
+
+```{r}
+x_train_cubed <- x_train[, continuous_cols, drop = FALSE]^3
+x_test_cubed <- x_test[, continuous_cols, drop = FALSE]^3
+
+colnames(x_train_cubed) <- paste0(colnames(x_train_cubed), "_cubed")
+colnames(x_test_cubed) <- paste0(colnames(x_test_cubed), "_cubed")
+
+x_train_poly3 <- cbind(x_train_poly, x_train_cubed)
+x_test_poly3 <- cbind(x_test_poly, x_test_cubed)
+```
+
+```{r}
+dim(x_train)
+dim(x_train_poly)
+dim(x_train_poly3)
+```
+
+```{r}
+poly3_lasso_cv <- cv.glmnet(
+  x_train_poly3,
+  y_train,
+  alpha = 1,
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+
+plot(poly3_lasso_cv)
+
+poly3_lasso_cv$lambda.min
+```
+
+```{r}
+data.frame(
+  Model = c(
+    "Lasso",
+    "Polynomial Lasso (Degree 2)",
+    "Polynomial Lasso (Degree 3)"
+  ),
+  CV_RMSE = c(
+    sqrt(min(lasso_cv$cvm)),
+    sqrt(min(poly_lasso_cv$cvm)),
+    sqrt(min(poly3_lasso_cv$cvm))
+  )
+)
+```
+
+```{r}
+poly3_lasso_pred <- as.numeric(
+  predict(
+    poly3_lasso_cv,
+    newx = x_test_poly3,
+    s = "lambda.min"
+  )
+)
+```
+
+```{r}
+poly3_lasso_results <- evaluate(
+  y_test,
+  poly3_lasso_pred
+)
+
+poly3_lasso_results
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Cubic Polynomial Lasso",
+    RMSE = poly3_lasso_results["RMSE"],
+    MAE = poly3_lasso_results["MAE"],
+    R2 = poly3_lasso_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+
+```{r}
+poly3_lasso_residuals <- y_test - poly3_lasso_pred
+
+plot(
+  poly3_lasso_pred,
+  poly3_lasso_residuals,
+  main = "Cubic Polynomial Lasso: Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(poly3_lasso_pred, poly3_lasso_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+
+```{r}
+data.frame(
+  Model = c(
+    "Linear Lasso",
+    "Quadratic Lasso",
+    "Cubic Lasso"
+  ),
+  CV_RMSE = c(
+    sqrt(min(lasso_cv$cvm)),
+    sqrt(min(poly_lasso_cv$cvm)),
+    sqrt(min(poly3_lasso_cv$cvm))
+  )
+)
+```
+
+```{r}
+poly3_coef <- as.matrix(
+  coef(poly3_lasso_cv, s = "lambda.min")
+)
+
+selected_poly3 <- poly3_coef[
+  grepl("_squared$|_cubed$", rownames(poly3_coef)) &
+    poly3_coef[, 1] != 0,
+  ,
+  drop = FALSE
+]
+
+selected_poly3
+```
+
+```{r}
+cor(
+  x_train_poly3[, c(
+    "PositivePercent",
+    "PositivePercent_squared",
+    "PositivePercent_cubed"
+  )]
+)
+```
+highly correlated which is probably why lasso only picked one of them. Increasing polynomial does not improve the model. Time to investigate other methods such as using splines or a regression tree. 
+
+
+
+
+
+
