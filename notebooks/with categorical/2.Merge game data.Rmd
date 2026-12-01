@@ -1,0 +1,99 @@
+---
+title: "Merge Frankon and steam game dataset"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-17"
+output:
+  pdf_document: default
+  html_document: default
+---
+This notebook merges two datasets, fronkon and steamidx_games dataset based on preprocessed steamidx app_id
+Following codes are generated with ChatGPT
+
+```{r}
+library(readr)
+```
+
+
+```{r}
+df_fronkon <- read_csv("../../data/semi_processed/fronkongames_steam-games.csv")
+df_steam <- read_csv("../../data/semi_processed/steamidx_games.csv")
+df_full30 <- read_csv("../../data/semi_processed/df_full30.csv")
+```
+
+```{r}
+problems(df_fronkon)
+```
+"Scores" all NA
+
+```{r}
+problems(df_steam)
+```
+
+To check the columns that have same data with different names, we search the column names of each data
+```{r}
+#View(df_fronkon)
+frankon_col <- names(df_fronkon)
+steam_col <- names(df_steam)
+intersect_col <- intersect(frankon_col, steam_col)
+complement_col <- setdiff(union(frankon_col, steam_col),intersect(frankon_col, steam_col))
+intersect_col
+```
+
+```{r}
+complement_col
+```
+
+```{r}
+setdiff(frankon_col, steam_col)
+```
+
+```{r}
+setdiff(steam_col, frankon_col)
+```
+
+Those columns can be removed
+   frankon     <->      steam
+"Release date"     "ReleaseDate"
+"Price"            "IsFree"             # use Price then IsFree
+"Positive"         "PositiveReviews"
+"Negative"         "NegativeReviews"
+"Metacritic score" "MetacriticScore"
+"Name"       
+"Developers" 
+"Publishers"
+"Categories" 
+"Genres"     
+"Tags" 
+
+For price, since "Price" has more information compared to binary IsFree, we use price. "AppID" will be used for merge.
+We also remove appid not in steam history data
+```{r}
+remove_cols_fronkon <- c("Release date", "Positive", "Negative", "Metacritic score", "Name", "Developers", "Publishers", "Categories", "Genres", "Tags")
+remove_cols_steam <- c("IsFree")
+
+df_fronkon <- df_fronkon[, !names(df_fronkon) %in% remove_cols_fronkon]
+df_steam <- df_steam[, !names(df_steam) %in% remove_cols_steam]
+
+df_fronkon <- subset(df_fronkon, AppID %in% df_full30$app_id)
+df_steam <- subset(df_steam, AppID %in% df_full30$app_id)
+```
+
+```{r}
+df_merged <- merge(df_fronkon, df_steam, by = "AppID")
+```
+
+Check result
+```{r}
+dim(df_merged)
+```
+
+Intersection of fronkon and steam made fewer games left
+```{r}
+write.csv(df_merged, "../../data/semi_processed/merged_data.csv", row.names = FALSE, fileEncoding = "UTF-8")
+df <- read_csv("../../data/semi_processed/merged_data.csv")
+```
+
+```{r}
+#View(df)
+```
+

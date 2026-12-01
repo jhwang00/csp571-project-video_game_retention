@@ -1,36 +1,35 @@
 ---
-title: "video-games-retention"
+title: "Muti-how encode categorical features"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-26"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
+This notebook shows how we changed categorical values to Multi one-hot encode.
+Following codes are generated with ChatGPT
+
 ```{r}
 library(readr)
 ```
 
 ```{r}
-df <- read_csv("../data/processed/merged_data.csv")
+merged_data <- read_csv("../../data/semi_processed/merged_data.csv")
 ```
 
 Check duplicates
 ```{r}
-sum(duplicated(df))
+sum(duplicated(merged_data))
 
-sum(duplicated(df$AppID))
+sum(duplicated(merged_data$AppID))
 ```
 
-```{r}
-# NA count
-colSums(is.na(df))
-sum(!complete.cases(df))
-```
 Since categories, genres, and tags have multiple types, split and check types, freq
-
 ```{r}
 #View(df)
-categories <- strsplit(na.omit(df$Categories), ",")
-genres <- strsplit(na.omit(df$Genres), ",")
-tags <- strsplit(na.omit(df$Tags), ",")
+categories <- strsplit(na.omit(merged_data$Categories), ",")
+genres <- strsplit(na.omit(merged_data$Genres), ",")
+tags <- strsplit(na.omit(merged_data$Tags), ",")
 ```
 
 ```{r}
@@ -48,6 +47,7 @@ length(unique(categories))
 length(unique(genres))
 length(unique(tags))
 ```
+63 types for categories, 23 types of genres, and 380 types of tags
 
 ```{r}
 category_counts <- sort(table(categories), decreasing = TRUE)
@@ -64,21 +64,21 @@ head(tag_counts, 20)
 ```{r}
 barplot(
   category_counts,
-  main = "Top 20 Categories"
+  main = "Categories"
 )
 ```
 
 ```{r}
 barplot(
   genre_counts,
-  main = "Top 20 Genres"
+  main = "Genres"
 )
 ```
 
 ```{r}
 barplot(
   tag_counts,
-  main = "Top 20 Tags"
+  main = "Tags"
 )
 ```
 
@@ -111,29 +111,38 @@ boxplot(as.numeric(tag_counts),
 
 par(mfrow = c(1, 1))
 ```
+
+To avoid too specific types, we need to set threshold.
 ```{r}
-str(df)
-```
-
-
-
-```{r}
-total_sample = nrow(df)
+total_sample = nrow(merged_data)
 category_ratio <- category_counts / total_sample
 genre_ratio <- genre_counts / total_sample
 tag_ratio <- tag_counts / total_sample
+
+thresholds <- c(0.01, 0.03, 0.05, 0.10, 0.15, 0.20)
+
+for (t in thresholds) {
+  cat(
+    "Threshold:", t,
+    "| Categories:", sum(category_ratio >= t),
+    "| Genres:", sum(genre_ratio >= t),
+    "| Tags:", sum(tag_ratio >= t),
+    "\n"
+  )
+}
 ```
 
-To avoid too specific types, we set threshold 1% for categories and genres and 5% for tags. We chose higher threshold for tags as it is more diverse but skewed to certain tags making the dataset too sparse and unique.
+To have balanced number of each features, we chose 0.1 for categories, 0.05 for genres, and 0.15 for tags
 ```{r}
-threshold <- 0.01
-threshold_tag <- 0.05
+threshold_category <- 0.1
+threshold_genre <- 0.05
+threshold_tag <- 0.15
 
-selected_categories <- names(category_ratio[category_ratio >= threshold])
-selected_genres <- names(genre_ratio[genre_ratio >= threshold])
+selected_categories <- names(category_ratio[category_ratio >= threshold_category])
+selected_genres <- names(genre_ratio[genre_ratio >= threshold_genre])
 selected_tags <- names(tag_ratio[tag_ratio >= threshold_tag])
 ```
-
+ 
 ```{r}
 length(selected_categories)
 length(selected_genres)
@@ -151,19 +160,16 @@ length(common1)
 length(common2)
 length(common3)
 ```
-There is duplicate that can cause multicolinearity between genres and tags.
+There is duplicate that can cause multicollinearity between those.
 
 ```{r}
+common2
 common3
 ```
 
 Remove those in tags
 ```{r}
-duplicate_tags <- c(
-  "Indie", "Action", "Casual",
-  "Adventure", "Simulation", "Strategy",
-  "RPG", "Early Access"
-)
+duplicate_tags <- c("Co-op", "PvP", "Action", "Adventure", "Simulation", "RPG", "Indie", "Strategy", "Casual")
 
 selected_tags <- setdiff(selected_tags, duplicate_tags)
 ```
@@ -171,14 +177,12 @@ selected_tags <- setdiff(selected_tags, duplicate_tags)
 Make each selected types in features as features
 ```{r}
 selected_features <- make.names(
-  c(
-    paste0("Category_", selected_categories),
+  c(paste0("Category_", selected_categories),
     paste0("Genre_", selected_genres),
-    paste0("Tag_", selected_tags)
-  )
+    paste0("Tag_", selected_tags))
 )
 
-df[selected_features] <- 0L
+merged_data[selected_features] <- 0L
 ```
 
 ```{r}
@@ -205,33 +209,29 @@ fill_features <- function(df, column, selected, prefix) {
   return(df)
 }
 
+merged_data <- fill_features(merged_data, "Categories", selected_categories, "Category")
 
-df <- fill_features(
-  df, "Categories", selected_categories, "Category"
-)
+merged_data <- fill_features(merged_data, "Genres", selected_genres, "Genre")
 
-df <- fill_features(
-  df, "Genres", selected_genres, "Genre"
-)
-
-df <- fill_features(
-  df, "Tags", selected_tags, "Tag"
-)
+merged_data <- fill_features(merged_data, "Tags", selected_tags, "Tag")
 ```
 
-Remove categories, genres, tags as they are now used with one hot encoding
+Remove categories, genres, tags as they are now used with multi hot encoding
 ```{r}
-df$Categories <- NULL
-df$Genres <- NULL
-df$Tags <- NULL
-```
-
-
-```{r}
-write.csv(df, "../data/processed/merged_data2.csv", row.names = FALSE, fileEncoding = "UTF-8")
-df2 <- read_csv("../data/processed/merged_data2.csv")
+merged_data$Categories <- NULL
+merged_data$Genres <- NULL
+merged_data$Tags <- NULL
 ```
 
 ```{r}
-names(df2)
+dim(merged_data)
 ```
+
+```{r}
+#View(merged_data)
+```
+
+```{r}
+write.csv(merged_data, "../../data/semi_processed/merged_data2.csv", row.names = FALSE, fileEncoding = "UTF-8")
+```
+

@@ -1,0 +1,227 @@
+---
+title: "Merge multi-hot encoded data and processed steamidx_player_history data"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-29"
+output:
+  pdf_document: default
+  html_document: default
+---
+This notebook merges multi-hot encoded data and processed steamidx_player_history data.
+Following codes are generated with ChatGPT
+
+Call data
+```{r}
+library(readr)
+```
+
+```{r}
+df_full30 <- read.csv("../../data/semi_processed/df_full30.csv")
+df_statistics <- read.csv("../../data/semi_processed/df_statistics.csv")
+merged_data2 <- read.csv("../../data/semi_processed/merged_data2.csv")
+```
+
+Before we merge, we preprocess the merged_data2 data.
+```{r}
+merged_inter <- subset(merged_data2, AppID %in% df_full30$app_id)
+```
+
+522 games to be merged
+```{r}
+dim(merged_inter)
+```
+
+As parsed categorical data does not include NA, we need to focus on feature number 2~31.
+```{r}
+names(merged_data2)
+```
+
+```{r}
+names(merged_data2)[2:31]
+```
+
+```{r}
+# Check missing values
+na_counts <- colSums(is.na(merged_data2))
+
+sort_na_counts <- sort(na_counts[na_counts > 0], decreasing = TRUE)
+
+sort_na_counts
+sort_na_counts/nrow(merged_data2)
+```
+Since metacriticScore and Franchises have over 50% NA values, we will remove those columns
+```{r}
+merged_data2$MetacriticScore <- NULL
+merged_data2$Franchises <- NULL
+```
+
+Rows with NA
+```{r}
+sum(!complete.cases(merged_data2))
+```
+
+Check the data
+```{r}
+head(merged_data2[,c("Rating", "Summary", "PositivePercent", "ReleaseDate", "Publishers")])
+```
+
+Check the rows with NA
+```{r}
+selected_cols <- c(
+  "Rating", "Summary", "PositivePercent",
+  "ReleaseDate", "Publishers", "TotalReviews"
+)
+
+merged_data2[
+  !complete.cases(merged_data2[, selected_cols]),
+  c("AppID", "Name", selected_cols)
+]
+```
+
+If we see the data, "TotalReviews", "PositiveReviews", "NegativeReviews", "PositivePercent", "Summary", and "Rating" are related data. 
+
+We can remove "TotalReviews" as it is sum of "PositiveReviews"+"NegativeReviews"
+For "Summary" and "PositivePercent", as it is redundant feature, we remove it
+Since "Rating" is also similarly calculated as "PositivePercent" in steam, we remove it
+
+```{r}
+merged_data2$TotalReviews <- NULL
+merged_data2$PositivePercent <- NULL
+merged_data2$Summary <- NULL
+merged_data2$Rating <- NULL
+```
+
+For Total War: SHOGUN 2 and MARVEL SNAP we can fill it in
+```{r}
+# Fill missing release date
+merged_data2$ReleaseDate[
+  merged_data2$AppID == 34330
+] <- "2011-03-15"
+
+# Fill missing publisher
+merged_data2$Publishers[
+  merged_data2$AppID == 1997040
+] <- "Skystone Games"
+```
+
+shogun: Mar 15, 2011
+snap: Skystone Games
+```{r}
+selected_cols <- c(
+  "ReleaseDate", "Publishers"
+)
+
+merged_data2[
+  !complete.cases(merged_data2[, selected_cols]),
+  c("AppID", "Name", selected_cols)
+]
+```
+All NA values are removed
+
+```{r}
+head(merged_data2)
+```
+
+```{r}
+names(merged_data2[2:26])
+```
+We will remove player related features as they could include data outside our 37 days range for fronkon data or leak the data for steam data. "Peak.CCU", "CurrentPlayers", "AllTimePeak", "AllTimePeakAt", "Average.playtime.forever",  "Average.playtime.two.weeks", "Median.playtime.forever", "Median.playtime.two.weeks" 
+
+"CurrentUpdatedAt", "GameUpdatedAt" will be removed as it is related to data retrived time.
+Also, name will be removed as AppID will be used for unique key
+
+```{r}
+remove_cols <- c(
+  "Peak.CCU",
+  "CurrentPlayers",
+  "AllTimePeak",
+  "AllTimePeakAt",
+  "CurrentUpdatedAt",
+  "GameUpdatedAt",
+  "Name",
+  "Average.playtime.forever",
+  "Average.playtime.two.weeks",
+  "Median.playtime.forever",
+  "Median.playtime.two.weeks" 
+)
+merged_data2 <- merged_data2[, !names(merged_data2) %in% remove_cols]
+```
+
+
+Estimated owners in chr will be changed to average of interval
+
+```{r}
+owners <- strsplit(merged_data2$Estimated.owners, "-")
+
+for (i in seq_along(owners)) {
+  owners[[i]] <- as.numeric(trimws(owners[[i]]))
+  }
+estimated_owners <- numeric(nrow(merged_data2))
+
+for (i in seq_along(owners)) {
+  estimated_owners[i] <- mean(owners[[i]])
+  }
+merged_data2$Estimated.owners <- estimated_owners
+```
+
+```{r}
+head(merged_data2["Estimated.owners"])
+```
+
+Release day in char will be changed date
+
+```{r}
+merged_data2$ReleaseDate <- as.Date(merged_data2$ReleaseDate)
+```
+
+```{r}
+head(merged_data2["ReleaseDate"])
+```
+
+Developers in chr
+Publisher in chr
+We will change those two features as factor
+```{r}
+merged_data2$Developers <- as.factor(merged_data2$Developers)
+merged_data2$Publishers <- as.factor(merged_data2$Publishers)
+```
+
+```{r}
+summary(as.numeric(table(merged_data2$Developers)))
+summary(as.numeric(table(merged_data2$Publishers)))
+```
+Developers and Publishers could impact on game players. However, as mean, median and 3rd Qu. are all near 1, for removing the sparsity and overfitting, we decided to remove those.
+
+```{r}
+merged_data2$Developers <- NULL
+merged_data2$Publishers <- NULL
+```
+
+One thing that noticed is that every value of user.score is 0. remove those
+```{r}
+unique(merged_data2$User.score)
+
+table(merged_data2$User.score, useNA = "ifany")
+```
+
+
+
+```{r}
+merged_data2$User.score <- NULL
+dim(merged_data2)
+sum(is.na(merged_data2))
+sum(duplicated(merged_data2$AppID))
+```
+
+Finally Merge the data
+```{r}
+merged_statistics <- merge(merged_data2, df_statistics, by.x = "AppID", by.y = "app_id")
+merged_full30 <- merge(merged_data2, df_full30, by.x = "AppID", by.y = "app_id")
+```
+
+Save
+```{r}
+write.csv(merged_statistics, "../../data/processed/merged_statistics.csv", row.names = FALSE, fileEncoding = "UTF-8")
+write.csv(merged_full30, "../../data/processed/merged_full30.csv", row.names = FALSE, fileEncoding = "UTF-8")
+```
+
+
