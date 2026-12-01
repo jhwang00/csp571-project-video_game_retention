@@ -1426,7 +1426,7 @@ lines(
   lwd = 2
 )
 ```
-Random Forest did not improve model, going back to try tune bagging model.
+Random Forest marginal improvement, try tuning.
 
 ```{r}
 set.seed(1)
@@ -1509,5 +1509,68 @@ plot(
 ```
 Don't look like it would help much.
 
+```{r}
+library(ranger)
 
+# Hyperparameter grid
+p <- ncol(df_train) - 1
+
+tuning_grid <- expand.grid(
+  mtry = unique(pmin(c(30, 60, 90, 120, p), p)),
+  min.node.size = c(1, 10)
+)
+
+tuning_grid$OOB_RMSE <- NA_real_
+
+# Train and evaluate each combination
+for (i in seq_len(nrow(tuning_grid))) {
+
+  model <- ranger(
+    matured_ratio ~ .,
+    data = as.data.frame(df_train),
+    num.trees = 1500,
+    mtry = tuning_grid$mtry[i],
+    min.node.size = tuning_grid$min.node.size[i],
+    seed = 42
+  )
+
+  tuning_grid$OOB_RMSE[i] <- sqrt(model$prediction.error)
+}
+
+# Sort from best to worst
+tuning_grid <- tuning_grid[order(tuning_grid$OOB_RMSE), ]
+
+tuning_grid
+```
+
+```{r}
+library(ranger)
+
+rf_final <- ranger(
+  matured_ratio ~ .,
+  data = as.data.frame(df_train),
+  num.trees = 750,
+  mtry = 60,
+  min.node.size = 5,
+  importance = "permutation",
+  seed = 42
+)
+
+# Predictions
+rf_pred <- predict(
+  rf_final,
+  data = as.data.frame(df_test)
+)$predictions
+
+# Evaluation
+actual <- df_test$matured_ratio
+
+data.frame(
+  Model = "Tuned Random Forest",
+  RMSE = sqrt(mean((actual - rf_pred)^2)),
+  MAE = mean(abs(actual - rf_pred)),
+  R2 = 1 - sum((actual - rf_pred)^2) /
+    sum((actual - mean(actual))^2)
+)
+```
 
