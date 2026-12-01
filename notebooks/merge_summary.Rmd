@@ -1,0 +1,1015 @@
+---
+title: "Peak Player Sustainability Merge"
+author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
+date: "2026-11-17"
+output: html_document
+---
+
+## 1. Load datasets
+Load the FronkonGames metadata, SteamIDX metadata, and mature player-base summary.
+```{r}
+library(readr)
+
+df_franko <- read_csv("../data/processed/fronkongames_steam-games.csv")
+df_steam <- read_csv("../data/processed/steamidx_games.csv")
+df_summary <- read_csv("../data/processed/matured_player_base.csv")
+```
+
+```{r}
+problems(df_franko)
+```
+
+```{r}
+problems(df_steam)
+```
+
+```{r}
+problems(df_summary)
+```
+No parsing issue, next we align all dataset with df_summary
+
+## 2. Align game coverage
+Restrict both metadata sources to games present in the player-history summary. Compare rows and app ids.
+
+```{r}
+df_franko <- df_franko[
+  df_franko$AppID %in% df_summary$app_id,
+]
+
+df_steam <- df_steam[
+  df_steam$AppID %in% df_summary$app_id,
+]
+```
+
+```{r}
+View(df_franko)
+View(df_steam)
+View(df_summary)
+```
+
+```{r}
+cat("Summary games:", nrow(df_summary), "\n")
+cat("FronkonGames matches:", nrow(df_franko), "\n")
+cat("SteamIDX matches:", nrow(df_steam), "\n")
+
+# Count unique App IDs across both filtered datasets
+length(union(df_franko$AppID, df_steam$AppID))
+```
+All dataset has matching App IDs, difference will be in the columns, which we will check next.
+
+## 3. Compare and align metadata schemas
+
+```{r}
+names(df_franko)
+```
+
+```{r}
+names(df_steam)
+```
+
+```{r}
+names(df_summary)
+```
+
+```{r}
+franko_col <- names(df_franko)
+steam_col <- names(df_steam)
+intersect_col <- intersect(franko_col, steam_col)
+complement_col <- setdiff(union(franko_col, steam_col),intersect(franko_col, steam_col))
+```
+
+```{r}
+intersect_col
+```
+Columns with the same names, checking view to make sure data is the same.
+
+```{r}
+# In franko not in steamidx
+setdiff(franko_col, steam_col)
+```
+
+```{r}
+# In steamidx not in steamidx
+setdiff(steam_col, franko_col)
+```
+
+```{r}
+cat("Shared columns:", length(intersect_col), "\n")
+cat("FronkonGames-only columns:", length(setdiff(franko_col, steam_col)), "\n")
+cat("SteamIDX-only columns:", length(setdiff(steam_col, franko_col)), "\n")
+```
+7 columns shared and 32 unique named columns but some are just seems to be just naming convention.
+
+```{r}
+names(df_franko)[names(df_franko) == "Release date"] <- "ReleaseDate"
+names(df_franko)[names(df_franko) == "Positive"] <- "PositiveReviews"
+names(df_franko)[names(df_franko) == "Negative"] <- "NegativeReviews"
+names(df_franko)[names(df_franko) == "Metacritic score"] <- "MetacriticScore"
+```
+
+```{r}
+intersect(names(df_franko), names(df_steam))
+```
+
+```{r}
+cat("Shared columns:", length(intersect(names(df_franko), names(df_steam))), "\n")
+cat("FronkonGames-only columns:", length(setdiff(names(df_franko), names(df_steam))), "\n")
+cat("SteamIDX-only columns:", length(setdiff(names(df_steam), names(df_franko))), "\n")
+```
+After change we have 11 share columns and 24 unique columns. The dates in release date for df_steam and df_fronko have different formats, we will chance that.
+
+```{r}
+# FronkonGames: "Apr 18, 2011"
+df_franko$ReleaseDate <- as.Date(
+  df_franko$ReleaseDate,
+  format = "%b %d, %Y"
+)
+
+# SteamIDX: "2011-04-18"
+df_steam$ReleaseDate <- as.Date(
+  df_steam$ReleaseDate,
+  format = "%Y-%m-%d"
+)
+```
+
+```{r}
+class(df_franko$ReleaseDate)
+class(df_steam$ReleaseDate)
+```
+
+Check for duplicate and missing games.
+```{r}
+# check duplicate
+sum(duplicated(df_franko$AppID))
+sum(duplicated(df_steam$AppID))
+
+# check na
+sum(is.na(df_franko$AppID))
+sum(is.na(df_steam$AppID))
+```
+
+```{r}
+str(df_franko)
+```
+
+```{r}
+str(df_steam)
+```
+IsFree is TRUE/FALSE, will change to 0 and 1.
+
+
+```{r}
+# Convert TRUE/FALSE to 1/0
+df_steam$IsFree <- as.integer(df_steam$IsFree)
+
+# Verify
+table(df_steam$IsFree)
+```
+
+```{r}
+cols_to_check <- c(
+  "AppID",
+  "ReleaseDate",
+  "PositiveReviews",
+  "NegativeReviews",
+  "MetacriticScore"
+)
+
+colSums(is.na(df_franko[cols_to_check]))
+colSums(is.na(df_steam[cols_to_check]))
+```
+Missing release date in steamidx, but none in fronko. Will use date from franko to fill the NA. 676 NA in MetacriticScore, 0 in fronko. However, noticed that there are a lot of 0 in fronko, so we might just change that to NA and drop the column all together.
+
+```{r}
+sapply(df_franko[cols_to_check], class)
+sapply(df_steam[cols_to_check], class)
+```
+
+```{r}
+sum(df_franko$MetacriticScore == 0, na.rm = TRUE)
+```
+
+```{r}
+summary(df_franko$MetacriticScore)
+table(df_franko$MetacriticScore == 0, useNA = "ifany")
+```
+
+```{r}
+sum(df_steam$MetacriticScore == 0, na.rm = TRUE)
+sum(is.na(df_steam$MetacriticScore))
+```
+
+```{r}
+df_franko$MetacriticScore[
+  df_franko$MetacriticScore == 0
+] <- NA
+```
+
+```{r}
+# Find games missing Metacritic scores in FronkonGames
+franko_missing <- df_franko$AppID[
+  is.na(df_franko$MetacriticScore)
+]
+
+# Look for those games in SteamIDX
+steam_matches <- df_steam[
+  df_steam$AppID %in% franko_missing &
+    !is.na(df_steam$MetacriticScore),
+]
+
+cat("Missing FronkonGames scores available in SteamIDX:",
+    nrow(steam_matches), "\n")
+```
+
+
+```{r}
+match_idx <- match(df_franko$AppID, df_steam$AppID)
+
+steam_scores <- df_steam$MetacriticScore[match_idx]
+
+missing_idx <- is.na(df_franko$MetacriticScore) & !is.na(steam_scores)
+
+df_franko$MetacriticScore[missing_idx] <- steam_scores[missing_idx]
+```
+
+
+```{r}
+cat("Scores filled:", sum(missing_idx), "\n")
+cat("Remaining missing FronkonGames scores:",
+    sum(is.na(df_franko$MetacriticScore)), "\n")
+```
+NA and 0 seems to overlap for the most part. 6 scores missing which we handle and both columns should be constant now. Double check again, make sure all App ID overlaps
+
+## 4. Merge the source datasets
+
+```{r}
+overlap_ids <- intersect(df_franko$AppID, df_steam$AppID)
+
+cat("Both datasets:", length(overlap_ids), "\n")
+cat("FronkonGames only:",
+    length(setdiff(df_franko$AppID, df_steam$AppID)), "\n")
+cat("SteamIDX only:",
+    length(setdiff(df_steam$AppID, df_franko$AppID)), "\n")
+```
+
+```{r}
+# Add price from fronkon to steamidx
+df_steam <- merge(
+  df_steam,
+  df_franko[, c("AppID", "Price")],
+  by = "AppID",
+  all.x = TRUE
+)
+```
+
+```{r}
+cat("Merged rows:", nrow(df_steam), "\n")
+cat("Missing prices:", sum(is.na(df_steam$Price)), "\n")
+cat("Duplicate App IDs:", sum(duplicated(df_steam$AppID)), "\n")
+```
+
+We merge both steam and summary on App IDs
+```{r}
+df_merged <- merge(
+  df_steam,
+  df_summary,
+  by.x = "AppID",
+  by.y = "app_id",
+  all.x = TRUE
+)
+```
+
+```{r}
+cat("Total games:", nrow(df_merged), "\n")
+cat("Missing average players:", sum(is.na(df_merged$avg_players)), "\n")
+cat("Duplicate App IDs:", sum(duplicated(df_merged$AppID)), "\n")
+```
+
+```{r}
+View(df_merged)
+```
+
+```{r}
+names(df_merged)
+```
+
+```{r}
+str(df_merged)
+```
+
+```{r}
+colSums(is.na(df_merged))
+```
+
+```{r}
+sum(duplicated(df_merged))
+
+sum(duplicated(df_merged$AppID))
+```
+
+```{r}
+# how many games has null values (at least 1)
+sum(!complete.cases(df_merged))
+```
+
+## 5. Explore and encode multi-label attributes
+First I want to handle Genres, Catogories, Tags. Selecting which to keep and encode later.
+```{r}
+head(df_merged[, c("AppID", "Genres", "Categories", "Tags")], 5)
+```
+
+```{r}
+# Split comma-separated genres into individual values
+genres_list <- strsplit(
+  na.omit(df_merged$Genres),
+  ","
+)
+
+genres <- trimws(unlist(genres_list))
+
+genre_counts <- sort(table(genres), decreasing = TRUE)
+
+genre_counts
+```
+
+```{r}
+
+categories <- trimws(unlist(strsplit(
+  na.omit(df_merged$Categories), ","
+)))
+
+
+tags <- trimws(unlist(strsplit(
+  na.omit(df_merged$Tags), ","
+)))
+
+# Unique count
+length(unique(genres))
+length(unique(categories))
+length(unique(tags))
+```
+
+
+```{r}
+total_sample <- nrow(df_merged)
+
+threshold <- 0.01
+threshold_tag <- 0.05
+
+genre_ratio <- genre_counts / total_sample
+
+selected_genres <- names(
+  genre_ratio[genre_ratio >= threshold]
+)
+
+selected_genres
+length(selected_genres)
+```
+
+```{r}
+
+# Count category frequencies
+category_counts <- sort(table(categories), decreasing = TRUE)
+
+# Apply the 1% threshold
+category_ratio <- category_counts / total_sample
+
+selected_categories <- names(
+  category_ratio[category_ratio >= threshold]
+)
+
+# View results
+category_counts
+```
+
+```{r}
+selected_categories
+length(selected_categories)
+```
+
+```{r}
+# Count tag frequencies
+tag_counts <- sort(table(tags), decreasing = TRUE)
+
+# Calculate the proportion of games with each tag
+tag_ratio <- tag_counts / total_sample
+
+# Apply teammate's 5% threshold
+selected_tags <- names(
+  tag_ratio[tag_ratio >= threshold_tag]
+)
+
+# View results
+tag_counts
+```
+```{r}
+selected_tags
+length(selected_tags)
+```
+We select tags using a 1% and 5% threshold, to get rid of tags (all category and genres included), with low counts. Alternative is to just let regularization methods handle it (Lasso).
+
+```{r}
+# Find overlapping labels
+common1 <- unique(intersect(selected_categories, selected_genres))
+common2 <- unique(intersect(selected_categories, selected_tags))
+common3 <- unique(intersect(selected_tags, selected_genres))
+
+# Count overlaps
+length(common1)
+length(common2)
+length(common3)
+
+# View overlapping labels
+common1
+common2
+common3
+```
+
+```{r}
+duplicate_tags <- unique(c(common1, common2, common3))
+
+duplicate_tags
+length(duplicate_tags)
+
+```
+
+```{r}
+# Remove tags that overlap with selected genres or categories
+duplicate_tags <- unique(c(common2, common3))
+
+selected_tags <- setdiff(selected_tags, duplicate_tags)
+
+# Check the remaining tags
+selected_tags
+length(selected_tags)
+```
+
+```{r}
+
+selected_features <- make.names(
+  c(
+    paste0("Category_", selected_categories),
+    paste0("Genre_", selected_genres),
+    paste0("Tag_", selected_tags)
+  )
+)
+
+# Initialize these columns with zeros
+df_merged[selected_features] <- 0L
+```
+
+```{r}
+length(selected_features)
+length(unique(selected_features))
+head(df_merged[, selected_features[1:5]])
+```
+
+One-hot encoding, to removed original in df_model
+```{r}
+fill_features <- function(df, column, selected, prefix) {
+
+  values <- df[[column]]
+  values[is.na(values)] <- ""
+
+  split_values <- strsplit(values, ",")
+  split_values <- lapply(split_values, trimws)
+
+  for (feature in selected) {
+
+    feature_name <- make.names(paste0(prefix, "_", feature))
+
+    df[[feature_name]] <- as.integer(
+      sapply(split_values, function(x) {
+        feature %in% x
+      })
+    )
+  }
+
+  return(df)
+}
+```
+
+```{r}
+df_merged <- fill_features(
+  df_merged, "Categories", selected_categories, "Category"
+)
+
+df_merged <- fill_features(
+  df_merged, "Genres", selected_genres, "Genre"
+)
+
+df_merged <- fill_features(
+  df_merged, "Tags", selected_tags, "Tag"
+)
+```
+
+```{r}
+head(df_merged[, selected_features[1:5]])
+
+table(unlist(df_merged[selected_features]))
+```
+```{r}
+# Check the selected genre names
+head(selected_genres)
+
+# Check the original genre values
+head(df_merged$Genres)
+
+# Check one encoded column
+table(df_merged$Genre_Action)
+```
+
+```{r}
+# Count the number of games with each encoded feature
+feature_counts <- colSums(df_merged[selected_features])
+
+# View the most common features
+sort(feature_counts, decreasing = TRUE)[1:20]
+
+```
+
+
+## 6. Add lifetime playtime features
+```{r}
+playtime_col <- c(
+  "AppID",
+  "Average playtime forever",
+  "Median playtime forever"
+)
+
+df_merged <- merge(
+  df_merged,
+  df_franko[, playtime_col],
+  by = "AppID",
+  all.x = TRUE
+)
+```
+
+```{r}
+summary(df_merged[, playtime_col[-1]])
+sum(duplicated(df_merged$AppID))
+colSums(is.na(df_merged[, playtime_col[-1]]))
+```
+
+```{r}
+par(mfrow = c(2, 2))
+
+for (col in playtime_col[-1]) {
+  hist(
+    df_merged[[col]],
+    main = col,
+    xlab = "Playtime",
+    breaks = 30
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+```{r}
+df_merged$LogAvgPlaytimeForever <-
+  log1p(df_merged$`Average playtime forever`)
+
+df_merged$LogMedianPlaytimeForever <-
+  log1p(df_merged$`Median playtime forever`)
+```
+
+```{r}
+playtime_features <- c(
+  "LogAvgPlaytimeForever",
+  "LogMedianPlaytimeForever"
+)
+
+round(
+  cor(
+    df_merged[, playtime_features],
+    use = "pairwise.complete.obs"
+  ),
+  3
+)
+```
+
+```{r}
+par(mfrow = c(2, 2))
+
+for (col in playtime_features) {
+  hist(
+    df_merged[[col]],
+    main = col,
+    xlab = "Log-transformed playtime",
+    breaks = 30,
+    col = "steelblue",
+    border = "white"
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+```{r}
+df_model <- df_merged[, !names(df_merged) %in%
+  c("Genres", "Categories", "Tags")]
+```
+
+```{r}
+# Check dataset dimensions
+dim(df_model)
+
+# Confirm the original columns were removed
+intersect(
+  c("Genres", "Categories", "Tags"),
+  names(df_model)
+)
+```
+
+
+```{r}
+head(df_model)
+```
+## 7. Construct the modeling target
+
+Finally we create our target the matured player based. Here we make the assumption that the All time peak is the actually games all time peak and not the all time peak at the time of collection. We also assume the average players count is the matured player base.
+```{r}
+# Create the mature player-base ratio
+df_model$matured_ratio <- with(
+  df_model,
+  ifelse(AllTimePeak > 0, avg_players / AllTimePeak, NA_real_)
+)
+
+# Examine the target
+summary(df_model$matured_ratio)
+
+# Check for invalid values
+sum(is.na(df_model$matured_ratio))
+sum(df_model$matured_ratio > 1, na.rm = TRUE)
+sum(df_model$matured_ratio < 0, na.rm = TRUE)
+```
+
+```{r}
+sum(df_model$AllTimePeak == 0)
+
+sum(df_model$avg_players == 0)
+```
+
+Handle null target values. I decided to just remove them. we lose about 230 rows of data.
+```{r}
+# Remove games with undefined mature player-base ratios
+df_model <- df_model[!is.na(df_model$matured_ratio), ]
+
+nrow(df_model)
+
+sum(is.na(df_model$matured_ratio))
+
+# Check target distribution
+summary(df_model$matured_ratio)
+```
+
+## 8. Engineer temporal features
+
+Make sure the date is in the right format and create a new predictor
+```{r}
+# make sure both data are in the same format
+df_model$ReleaseDate <- as.Date(df_model$ReleaseDate)
+df_model$last_date <- as.Date(df_model$last_date)
+
+# Calculate game age in days
+df_model$GameAgeDays <- as.numeric(
+  df_model$last_date - df_model$ReleaseDate
+)
+```
+
+```{r}
+summary(df_model$GameAgeDays)
+
+sum(is.na(df_model$GameAgeDays))
+
+sum(df_model$GameAgeDays < 0, na.rm = TRUE)
+```
+One null values is likely from the null date value, so we will handle that now.
+
+```{r}
+df_model[
+  is.na(df_model$GameAgeDays),
+  c("AppID", "Name", "ReleaseDate", "last_date", "GameAgeDays")
+]
+```
+
+```{r}
+df_franko[
+  df_franko$AppID == 34330,
+  c("AppID", "Name", "ReleaseDate")
+]
+
+```
+
+```{r}
+# Fill missing release date using FronkonGames
+df_model$ReleaseDate[
+  df_model$AppID == 34330
+]<- as.Date("2011-03-15")
+
+# Recalculate game age
+df_model$GameAgeDays <- as.numeric(
+  df_model$last_date - df_model$ReleaseDate
+)
+```
+
+```{r}
+sum(is.na(df_model$GameAgeDays))
+
+# Check for negative ages
+sum(df_model$GameAgeDays < 0, na.rm = TRUE)
+
+# Review game age distribution
+summary(df_model$GameAgeDays)
+```
+
+Making a new predictor days since peak
+```{r}
+# Convert peak date to Date format
+df_model$AllTimePeakAt <- as.Date(df_model$AllTimePeakAt)
+
+# Calculate days since recorded peak
+df_model$DaysSincePeak <- as.numeric(
+  df_model$last_date - df_model$AllTimePeakAt
+)
+```
+
+```{r}
+# Examine distribution
+summary(df_model$DaysSincePeak)
+
+# Check missing values
+sum(is.na(df_model$DaysSincePeak))
+
+# Check negative values
+sum(df_model$DaysSincePeak < 0, na.rm = TRUE)
+```
+
+```{r}
+# Find games with peaks after the observation date
+future_peaks <- df_model[
+  df_model$DaysSincePeak < 0,
+  c("AppID", "Name", "ReleaseDate",
+    "last_date", "AllTimePeakAt",
+    "AllTimePeak", "avg_players",
+    "DaysSincePeak")
+]
+
+# Sort by days since peak
+future_peaks <- future_peaks[
+  order(future_peaks$DaysSincePeak),
+]
+
+head(future_peaks)
+```
+
+```{r}
+# Remove games whose recorded peak occurs after the observation date
+df_model <- df_model[
+  !is.na(df_model$DaysSincePeak) &
+    df_model$DaysSincePeak >= 0,
+]
+```
+NOTE: This tells me that there are potential leakages in the data, this is because steamidx future data, when you merge we are mixing data from future observation with current ones.
+
+```{r}
+nrow(df_model)
+
+# Check negative values
+sum(df_model$DaysSincePeak < 0)
+
+# Check missing values
+sum(is.na(df_model$DaysSincePeak))
+
+# Check target
+summary(df_model$matured_ratio)
+```
+
+```{r}
+boxplot(
+  df_model$matured_ratio,
+  main = "Box Plot of Matured Ratio",
+  ylab = "matured_ratio"
+)
+```
+
+## 9. Engineer review and price features
+
+If we look at the summary in View, we see the total review is skewed, GPT recommend log transforming.Positive and Negative review are highly related to total, don't know if I should include them right now.
+```{r}
+df_model$LogTotalReviews <- log1p(df_model$TotalReviews)
+```
+
+```{r}
+par(mfrow = c(1, 2))
+
+hist(df_model$TotalReviews,
+     main = "Original Review Counts",
+     xlab = "Total Reviews")
+
+hist(df_model$LogTotalReviews,
+     main = "Log Review Counts",
+     xlab = "Log(Total Reviews + 1)")
+
+par(mfrow = c(1, 1))
+```
+
+```{r}
+sum(is.na(df_model$PositivePercent))
+
+```
+
+```{r}
+# games with at least one review
+df_model$HasReviews <- as.integer(df_model$TotalReviews > 0)
+
+table(df_model$HasReviews)
+```
+7 has no review and there are 7 null in positive percent.
+
+Price is also skewed so we will handle that the same as total review by log transforming
+```{r}
+df_model$LogPrice <- log1p(df_model$Price)
+
+summary(df_model$LogPrice)
+sum(is.na(df_model$LogPrice))
+```
+
+```{r}
+par(mfrow = c(1, 2))
+
+hist(df_model$Price,
+     main = "Original Price",
+     xlab = "Price")
+
+hist(df_model$LogPrice,
+     main = "Log Price",
+     xlab = "Log(Price + 1)")
+
+par(mfrow = c(1, 1))
+```
+
+```{r}
+# Convert TRUE/FALSE to 1/0
+df_model$IsFree <- as.integer(df_model$IsFree)
+
+# Verify
+table(df_model$IsFree)
+```
+
+```{r}
+table(
+  IsFree = df_model$IsFree,
+  ZeroPrice = df_model$Price == 0
+)
+```
+
+```{r}
+# Find games where IsFree and Price disagree
+price_mismatch <- df_model[
+  df_model$IsFree != as.integer(df_model$Price == 0),
+  c("AppID", "Name", "IsFree", "Price")
+]
+
+price_mismatch
+```
+
+If price is greater than 0, set IsFree to 0. However, price is from franko and isFree is from steamidx, meaning this is another point of leakage. It could be the case that the game was once paid but now is free. 
+```{r}
+df_model$IsFree[df_model$Price > 0] <- 0L
+df_model$IsFree <- as.integer(df_model$Price == 0)
+
+table(
+  IsFree = df_model$IsFree,
+  ZeroPrice = df_model$Price == 0
+)
+```
+
+
+## 10. Review candidate predictors and missingness
+
+```{r}
+# Get columns not including encoded categorical features
+remaining_cols <- setdiff(
+  names(df_model),
+  selected_features
+)
+
+# names and data types
+data.frame(
+  Column = remaining_cols,
+  Type = sapply(df_model[remaining_cols], class)
+)
+```
+
+```{r}
+# Correlation between rating and positive review percentage
+cor(
+  df_model$Rating,
+  df_model$PositivePercent,
+  use = "complete.obs"
+)
+```
+
+
+```{r}
+# Count unique developers and publishers
+sapply(
+  df_model[c("Developers", "Publishers")],
+  function(x) length(unique(na.omit(x)))
+)
+
+```
+
+```{r}
+# Count missing values in the current dataset
+missing_counts <- colSums(is.na(df_model))
+
+sort(
+  missing_counts[missing_counts > 0],
+  decreasing = TRUE
+)
+```
+
+Fill positive percent with 50% meaning it's not good or bad
+```{r}
+df_model$PositivePercent[is.na(df_model$PositivePercent)] <- 50
+```
+
+```{r}
+sum(is.na(df_model$PositivePercent))
+table(df_model$HasReviews)
+```
+
+```{r}
+head(df_model)
+```
+
+Check fronko and model df for any thing else I want to add. 
+```{r}
+setdiff(names(df_franko), names(df_model))
+```
+
+## 11. Assemble and export the modeling dataset
+
+```{r}
+# Columns to exclude from the initial model
+drop_cols <- c(
+  "AppID", "Name",
+  "Developers", "Publishers", "Franchises",
+  "Summary", "MetacriticScore",
+  "Rating",
+  "ReleaseDate", "last_date", "AllTimePeakAt",
+  "CurrentPlayers", "CurrentUpdatedAt", "GameUpdatedAt",
+  "PositiveReviews", "NegativeReviews", "TotalReviews",
+  "Price",
+  "avg_players", "AllTimePeak",  "Median playtime forever", "LogMedianPlaytimeForever", "Average playtime forever"
+)
+
+# Create modeling dataset
+df_final <- df_model[
+  , !names(df_model) %in% drop_cols
+]
+```
+
+```{r}
+dim(df_final)
+
+# Check missing values
+sum(is.na(df_final))
+
+# Check remaining non-numeric columns
+names(df_final)[!sapply(df_final, is.numeric)]
+
+# Confirm target exists
+"matured_ratio" %in% names(df_final)
+```
+
+
+```{r}
+head(df_final)
+```
+
+```{r}
+# Export final modeling dataset
+write.csv(
+  df_final,
+  "../data/processed/matured_ratio_model.csv",
+  row.names = FALSE,
+  fileEncoding = "UTF-8"
+)
+```
+
+```{r}
+# Read the CSV back
+df_check <- read.csv("../data/processed/matured_ratio_model.csv")
+
+# Confirm dimensions match
+dim(df_check)
+dim(df_final)
+
+# Check for missing values
+sum(is.na(df_check))
+```
+
+
