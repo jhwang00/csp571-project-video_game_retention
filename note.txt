@@ -43,36 +43,6 @@ Thoughts:
     - we can keep more common tags like we're doing. can also look into multi-hot encoding
 - if doing trend analyses with steamidx_player_history, should avoid game with less than 1 month of data?
 
-#####
-Idea:
-#####
-"How do historical player activity patterns and game characteristics help explain and predict future player activity on Steam?"
-- Rather than trying to focus on predicting individual player retention, predict player activity over time, which steamidx_player_history supports. 
-- Study whether games with certain characteristics have more active/stable player bases, whether recent trends predict future activity, and whether additional information improves prediction performance.
-
-Comparison of features:
-- Set 1: Historical data only
-- Set 2: Historical data + basic metadata (e.g., price, review count, review sentiment, etc.)
-- Set 3: Historical data + basic metadata + genres
-- Set 4: Historical data + basic metadata + genres + tags + categories
-
-Analysis 1
-Exploratory analysis of player activity
-- Examine player-count distributions and trends over time
-- Compare activity across genres and free-to-play vs paid games
-- Investigate relationships between player activity, game characteristics, and review sentiment
-
-Analysis 2
-Supervised learning for player activity prediction
-- Predict average concurrent player count over next 7 days using historical activity and game metadata
-- Compare sets using Linear Regression, Ridge Regression, and Random Forest against historical data (and other feature sets if time)
-- Evaluate performance w/ MAE, RMSE, and R^2
-
-Analysis 3 (optional, if time?)
-Unsupervised learning for game clustering 
-- Group games based on historical player activity patterns
-- Use PCA and K-Means to identify and interpret different profiles
-
 ==================================
 
 Notes on what was done by Jiafeng (might be helpful as reference later for the report):
@@ -141,3 +111,5 @@ Cleaning #4:
         Categories,
         Tags
     ]
+
+Not tracked anymore past this point, but essentially more feature engineering and dataset exploration, and train/testing from there.
