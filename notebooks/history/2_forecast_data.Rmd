@@ -16,7 +16,7 @@ library(lubridate)
 
 Part 4: Further exploration of data
 ```{r}
-fronk_steamidx_playerfeatures <- read_csv("data/processed/player_features_steamidx-fronk_merged.csv")
+fronk_steamidx_playerfeatures <- read_csv("data/processed/playerfeatures_merged_fronk-steamidx.csv")
 
 game_features <- fronk_steamidx_playerfeatures %>%
   mutate(
@@ -241,7 +241,7 @@ game_features <- game_features %>%
 ```
 
 ```{r}
-write_csv(game_features, "data/processed/merged_playerfeatures_avg-peak_ratio.csv")
+write_csv(game_features, "data/processed/playerfeatures_merged_fronk-steamidx.csv")
 ```
 
 ```{r}

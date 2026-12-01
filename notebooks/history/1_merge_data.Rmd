@@ -235,5 +235,5 @@ fronk_steamidx_player_features %>%
 ```
 
 ```{r}
-write_csv(fronk_steamidx_player_features, "data/processed/player_features_steamidx-fronk_merged.csv")
+write_csv(fronk_steamidx_player_features, "data/processed/playerfeatures_merged_fronk-steamidx.csv")
 ```
