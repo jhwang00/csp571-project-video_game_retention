@@ -5,8 +5,10 @@ import pandas as pd
 import json
 import sqlite3
 
+from video_game_retention.config import DATABASE_PATH
+
 # Load SQLite database and read from it
-conn = sqlite3.connect("data/raw/steam_idx.db")
+conn = sqlite3.connect(DATABASE_PATH)
 games = pd.read_sql_query("SELECT * FROM games", conn)
 player_history = pd.read_sql_query("SELECT * FROM player_history", conn)
 
