@@ -10,9 +10,9 @@ Load the FronkonGames metadata, SteamIDX metadata, and mature player-base summar
 ```{r}
 library(readr)
 
-df_franko <- read_csv("../data/processed/fronkongames_steam-games.csv")
-df_steam <- read_csv("../data/processed/steamidx_games.csv")
-df_summary <- read_csv("../data/processed/matured_player_base.csv")
+df_franko <- read_csv("../data/semi_processed/fronkongames_steam-games.csv")
+df_steam <- read_csv("../data/semi_processed/steamidx_games.csv")
+df_summary <- read_csv("../data/semi_processed/matured_player_base.csv")
 ```
 
 ```{r}
@@ -963,7 +963,7 @@ drop_cols <- c(
   "CurrentPlayers", "CurrentUpdatedAt", "GameUpdatedAt",
   "PositiveReviews", "NegativeReviews", "TotalReviews",
   "Price",
-  "avg_players", "AllTimePeak",  "Median playtime forever", "LogMedianPlaytimeForever", "Average playtime forever"
+  "avg_players", "AllTimePeak", "Median playtime forever", "LogMedianPlaytimeForever", "Average playtime forever"
 )
 
 # Create modeling dataset

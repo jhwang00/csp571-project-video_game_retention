@@ -16,8 +16,8 @@ from video_game_retention.config import DATABASE_PATH, PROJECT_ROOT
 
 def build_matured_player_base(
     database_path=DATABASE_PATH,
-    fronkon_path=PROJECT_ROOT / 'data' / 'processed' / 'fronkongames_steam-games.csv',
-    output_path=PROJECT_ROOT / 'data' / 'processed' / 'matured_player_base.csv',
+    fronkon_path=PROJECT_ROOT / 'data' / 'semi_processed' / 'fronkongames_steam-games.csv',
+    output_path=PROJECT_ROOT / 'data' / 'semi_processed' / 'matured_player_base.csv',
     start_date='2026-10-01',
     end_date='2026-11-20',
     min_coverage=90,
