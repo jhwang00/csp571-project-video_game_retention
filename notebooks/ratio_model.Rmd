@@ -1431,146 +1431,244 @@ Random Forest marginal improvement, try tuning.
 ```{r}
 set.seed(1)
 
-bag_large_model <- randomForest(
+rf_large_model <- randomForest(
   matured_ratio ~ .,
   data = as.data.frame(df_train),
-  mtry = ncol(x_train),
+  mtry = floor(ncol(x_train) / 3),
   ntree = 2000,
+  nodesize = 5,
   importance = TRUE
 )
-```
 
-```{r}
+tree_counts <- c(100, 250, 500, 750, 1000, 1500, 2000)
+
+rf_tree_results <- data.frame(
+  Trees = tree_counts,
+  OOB_RMSE = sqrt(rf_large_model$mse[tree_counts])
+)
+
+rf_tree_results
+
 plot(
-  seq_len(bag_large_model$ntree),
-  sqrt(bag_large_model$mse),
+  seq_len(rf_large_model$ntree),
+  sqrt(rf_large_model$mse),
   type = "l",
   col = "steelblue",
   lwd = 2,
-  main = "Bagging: OOB RMSE vs Number of Trees",
+  main = "Random Forest: OOB RMSE vs Number of Trees",
   xlab = "Number of Trees",
   ylab = "OOB RMSE"
 )
-
 ```
-
-
 ```{r}
-tree_counts <- c(100, 250, 500, 750, 1000, 1500, 2000)
+p <- ncol(x_train)
+best_ntree <- 750
 
-data.frame(
-  Trees = tree_counts,
-  OOB_RMSE = sqrt(bag_large_model$mse[tree_counts])
+rf_grid <- expand.grid(
+  mtry = c(15, 30, floor(p / 3), 60, 90, 120, p),
+  nodesize = c(1, 2, 3, 5, 10, 15, 20)
 )
-```
 
-```{r}
-bag_nodesize_values <- c(1, 2, 3, 5, 10, 15, 20)
+rf_grid$OOB_RMSE <- NA_real_
 
-bag_nodesize_results <- data.frame()
-
-for (n in bag_nodesize_values) {
+for (i in seq_len(nrow(rf_grid))) {
 
   set.seed(1)
 
   model <- randomForest(
     matured_ratio ~ .,
     data = as.data.frame(df_train),
-    mtry = ncol(x_train),
-    ntree = 500,
-    nodesize = n,
+    ntree = best_ntree,
+    mtry = rf_grid$mtry[i],
+    nodesize = rf_grid$nodesize[i],
     importance = TRUE
   )
 
-  bag_nodesize_results <- rbind(
-    bag_nodesize_results,
-    data.frame(
-      nodesize = n,
-      OOB_RMSE = sqrt(tail(model$mse, 1))
-    )
-  )
+  rf_grid$OOB_RMSE[i] <- sqrt(tail(model$mse, 1))
 }
 
-bag_nodesize_results
+rf_grid <- rf_grid[order(rf_grid$OOB_RMSE), ]
+
+head(rf_grid, 10)
+```
+```{r}
+best_params <- rf_grid[1, ]
+
+set.seed(1)
+
+rf_final <- randomForest(
+  matured_ratio ~ .,
+  data = as.data.frame(df_train),
+  ntree = best_ntree,
+  mtry = best_params$mtry,
+  nodesize = best_params$nodesize,
+  importance = TRUE
+)
+
+# OOB evaluation
+rf_final_oob_results <- evaluate(
+  y_train,
+  rf_final$predicted
+)
+
+# Test predictions
+rf_final_pred <- predict(
+  rf_final,
+  newdata = as.data.frame(df_test)
+)
+
+# Test evaluation
+rf_final_results <- evaluate(
+  y_test,
+  rf_final_pred
+)
+
+# Compare performance
+rbind(
+  Original_RF_OOB = rf_oob_results,
+  Tuned_RF_OOB = rf_final_oob_results,
+  Original_RF_Test = rf_results,
+  Tuned_RF_Test = rf_final_results
+)
+```
+
+```{r}
+model_results <- rbind(
+  model_results,
+  data.frame(
+    Model = "Tuned Random Forest",
+    RMSE = rf_final_results["RMSE"],
+    MAE = rf_final_results["MAE"],
+    R2 = rf_final_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results[order(model_results$RMSE), ]
+```
+
+`
+```{r}
+data.frame(
+  Model = "Tuned Random Forest",
+  Trees = rf_final$ntree,
+  Mtry = rf_final$mtry,
+  Nodesize = best_params$nodesize,
+  Training_Observations = nrow(df_train),
+  Testing_Observations = nrow(df_test),
+  Predictors = ncol(x_train)
+)
+```
+
+```{r}
+rf_final_train_pred <- predict(
+  rf_final,
+  newdata = as.data.frame(df_train)
+)
+
+rf_final_train_results <- evaluate(
+  y_train,
+  rf_final_train_pred
+)
+
+rbind(
+  Training = rf_final_train_results,
+  OOB = rf_final_oob_results,
+  Testing = rf_final_results
+)
+```
+
+```{r}
+data.frame(
+  Metric = c("RMSE", "MAE"),
+  Baseline = c(
+    baseline_results["RMSE"],
+    baseline_results["MAE"]
+  ),
+  Final_Model = c(
+    rf_final_results["RMSE"],
+    rf_final_results["MAE"]
+  ),
+  Error_Reduction_Percent = c(
+    1 - rf_final_results["RMSE"] / baseline_results["RMSE"],
+    1 - rf_final_results["MAE"] / baseline_results["MAE"]
+  ) * 100,
+  row.names = NULL
+)
 ```
 
 ```{r}
 plot(
-  bag_nodesize_results$nodesize,
-  bag_nodesize_results$OOB_RMSE,
-  type = "b",
+  y_test,
+  rf_final_pred,
+  main = "Tuned Random Forest: Predicted vs Actual",
+  xlab = "Actual Matured Ratio",
+  ylab = "Predicted Matured Ratio",
+  xlim = c(0, 1),
+  ylim = c(0, 1),
   pch = 19,
   col = "steelblue",
-  main = "Bagging: Node Size vs OOB RMSE",
-  xlab = "Node Size",
-  ylab = "OOB RMSE"
+  asp = 1
 )
 
-```
-Don't look like it would help much.
-
-```{r}
-library(ranger)
-
-# Hyperparameter grid
-p <- ncol(df_train) - 1
-
-tuning_grid <- expand.grid(
-  mtry = unique(pmin(c(30, 60, 90, 120, p), p)),
-  min.node.size = c(1, 10)
-)
-
-tuning_grid$OOB_RMSE <- NA_real_
-
-# Train and evaluate each combination
-for (i in seq_len(nrow(tuning_grid))) {
-
-  model <- ranger(
-    matured_ratio ~ .,
-    data = as.data.frame(df_train),
-    num.trees = 1500,
-    mtry = tuning_grid$mtry[i],
-    min.node.size = tuning_grid$min.node.size[i],
-    seed = 42
-  )
-
-  tuning_grid$OOB_RMSE[i] <- sqrt(model$prediction.error)
-}
-
-# Sort from best to worst
-tuning_grid <- tuning_grid[order(tuning_grid$OOB_RMSE), ]
-
-tuning_grid
+abline(0, 1, col = "red", lty = 2, lwd = 2)
 ```
 
 ```{r}
-library(ranger)
+rf_final_residuals <- y_test - rf_final_pred
 
-rf_final <- ranger(
-  matured_ratio ~ .,
-  data = as.data.frame(df_train),
-  num.trees = 750,
-  mtry = 60,
-  min.node.size = 5,
-  importance = "permutation",
-  seed = 42
+summary(rf_final_residuals)
+```
+
+```{r}
+plot(
+  rf_final_pred,
+  rf_final_residuals,
+  main = "Tuned Random Forest: Residuals vs Predicted",
+  xlab = "Predicted Matured Ratio",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
 )
 
-# Predictions
-rf_pred <- predict(
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(rf_final_pred, rf_final_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+
+```{r}
+hist(
+  rf_final_residuals,
+  breaks = 20,
+  main = "Tuned Random Forest: Residual Distribution",
+  xlab = "Residuals",
+  col = "steelblue",
+  border = "white"
+)
+
+abline(v = 0, col = "red", lty = 2, lwd = 2)
+```
+
+```{r}
+rf_final_importance <- randomForest::importance(
   rf_final,
-  data = as.data.frame(df_test)
-)$predictions
-
-# Evaluation
-actual <- df_test$matured_ratio
-
-data.frame(
-  Model = "Tuned Random Forest",
-  RMSE = sqrt(mean((actual - rf_pred)^2)),
-  MAE = mean(abs(actual - rf_pred)),
-  R2 = 1 - sum((actual - rf_pred)^2) /
-    sum((actual - mean(actual))^2)
+  type = 1
 )
+
+rf_final_importance <- data.frame(
+  Feature = rownames(rf_final_importance),
+  Importance = rf_final_importance[, 1],
+  row.names = NULL
+)
+
+rf_final_importance <- rf_final_importance[
+  order(-rf_final_importance$Importance),
+]
+
+head(rf_final_importance, 15)
 ```
 
