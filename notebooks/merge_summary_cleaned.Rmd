@@ -2,7 +2,9 @@
 title: "Peak Player Sustainability Merge"
 author: "Jungwoo Hwang, Jiafeng Li, Vincent Richardo"
 date: "2026-11-17"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
 
 ## Overview
@@ -18,9 +20,9 @@ Load the FronkonGames metadata, SteamIDX metadata, and mature player-base summar
 ```{r}
 library(readr)
 
-df_franko <- read_csv("../data/processed/fronkongames_steam-games.csv")
-df_steam <- read_csv("../data/processed/steamidx_games.csv")
-df_summary <- read_csv("../data/processed/matured_player_base.csv")
+df_franko <- read_csv("../data/semi_processed/fronkongames_steam-games.csv")
+df_steam <- read_csv("../data/semi_processed/steamidx_games.csv")
+df_summary <- read_csv("../data/semi_processed/matured_player_base.csv")
 ```
 
 ```{r}
@@ -362,9 +364,36 @@ tags <- trimws(unlist(strsplit(
 )))
 
 # Unique count
-length(unique(genres))
-length(unique(categories))
-length(unique(tags))
+print(paste("Unique Genres:", length(unique(genres))))
+print(paste("Unique categories:", length(unique(categories))))
+print(paste("Unique tags:", length(unique(tags))))
+```
+
+```{r}
+category_counts <- sort(table(categories), decreasing = TRUE)
+genre_counts <- sort(table(genres), decreasing = TRUE)
+tag_counts <- sort(table(tags), decreasing = TRUE)
+```
+
+```{r}
+barplot(
+  category_counts,
+  main = "Categories"
+)
+```
+
+```{r}
+barplot(
+  genre_counts,
+  main = "Genres"
+)
+```
+
+```{r}
+barplot(
+  tag_counts,
+  main = "Tags"
+)
 ```
 
 ### 5.1 Select frequent labels
@@ -583,7 +612,7 @@ colSums(is.na(df_merged[, playtime_col[-1]]))
 ```
 
 ```{r}
-par(mfrow = c(2, 2))
+par(mfrow = c(1, 2))
 
 for (col in playtime_col[-1]) {
   hist(
@@ -625,7 +654,7 @@ round(
 ```
 
 ```{r}
-par(mfrow = c(2, 2))
+par(mfrow = c(1, 2))
 
 for (col in playtime_features) {
   hist(
@@ -633,7 +662,6 @@ for (col in playtime_features) {
     main = col,
     xlab = "Log-transformed playtime",
     breaks = 30,
-    col = "steelblue",
     border = "white"
   )
 }
@@ -855,7 +883,7 @@ df_model$LogTotalReviews <- log1p(df_model$TotalReviews)
 par(mfrow = c(1, 2))
 
 hist(df_model$TotalReviews,
-     main = "Original Review Counts",
+     main = "Review Counts",
      xlab = "Total Reviews")
 
 hist(df_model$LogTotalReviews,
@@ -896,7 +924,7 @@ sum(is.na(df_model$LogPrice))
 par(mfrow = c(1, 2))
 
 hist(df_model$Price,
-     main = "Original Price",
+     main = "Price",
      xlab = "Price")
 
 hist(df_model$LogPrice,
@@ -970,6 +998,10 @@ cor(
   df_model$PositivePercent,
   use = "complete.obs"
 )
+```
+
+```{r}
+nrow(df_model)
 ```
 
 ```{r}
@@ -1051,10 +1083,16 @@ df_model$LogGameAge <- log1p(df_model$GameAgeDays)
 ```
 
 ```{r}
+par(mfrow = c(1, 2))
+
+hist(df_model$GameAgeDays,
+     main = "Game Age",
+     xlab = "Game Age (Days)",
+     breaks = 30)
 
 hist(
   df_model$LogGameAge,
-  main = "Log-Transformed Game Age",
+  main = "Log Game Age",
   xlab = "Log Game Age",
   breaks = 30
 )
@@ -1105,6 +1143,24 @@ lines(
 
 ```{r}
 df_model$PositivePercent <- df_model$PositivePercent / 100
+```
+
+```{r}
+cols <- c("MetacriticScore", "Franchises")
+
+missing_summary <- data.frame(
+  NA_Count = colSums(is.na(df_model[, cols])),
+  NA_Percent = round(colMeans(is.na(df_model[, cols])) * 100, 2)
+)
+
+missing_summary
+```
+
+```{r}
+table(
+  FreeToPlay = df_model$Genre_Free.To.Play,
+  IsFree = df_model$IsFree
+)
 ```
 
 
