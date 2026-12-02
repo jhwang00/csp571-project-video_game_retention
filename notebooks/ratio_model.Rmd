@@ -393,7 +393,7 @@ lines(
   lwd = 2
 )
 ```
-Was expecting a funnel shape where data gets more spread out as the predicted increase, but shape is more like a mountain. 
+Was expecting a funnel shape where data gets more spread out as the predicted increase, but shape is more like a mountain maybe not  heteroscedasticity. 
 ```{r}
 variance_model <- lm(
   log(lasso_train_residuals^2 + 1e-6) ~ lasso_train_pred
@@ -531,7 +531,7 @@ lines(
   lwd = 2
 )
 ```
-With the weighted lasso we get an improvement in RMSE and R^2 but MAE performed a little worse. The fact that RMSE decreased when MAE increased suggests that weighting may have reduced some larger prediction errors at the expense of smaller errors. Next let's try handle the non-linearity issue, by fitting a polynomial lasso regression.
+Did not improve the mode but is better then squared root solution. Next let's try handle the non-linearity issue, by fitting a polynomial lasso regression.
 
 ```{r}
 # find the continuous predictors
@@ -568,7 +568,7 @@ dim(x_train_poly)
 dim(x_test)
 dim(x_test_poly)
 ```
-+ 10
++ 6
 
 ```{r}
 poly_lasso_cv <- cv.glmnet(
@@ -683,7 +683,7 @@ selected_squared <- poly_coef[
 
 selected_squared
 ```
-Polynomial Lasso regression improved all three evaluation metric. Supporting our claim that non-linearity was a reason for the originals model limitation. The improvement is small, and the residual plot continues to show a non-linear pattern. Second-degree polynomial terms may not be flexible enough to capture all the relationship. I will combine weighted lasso and polynomial, to see if we can benefit from the individual performance improvement from the two model. 
+Did not improved over normal lasso. will investigate weighted lasso to try handle both nonlinearity and heteroscedasticity.
 
 ```{r}
 poly_lambda_idx <- which.min(poly_lasso_cv$cvm)
@@ -814,7 +814,7 @@ lines(
   lwd = 2
 )
 ```
-Improvement is marginal and residual plots looks similar to the rest. I am thinking of maybe increasing the degree of polynomial before trying other models.
+No improvement but still there is signs of non-linearity. I am thinking of maybe increasing the degree of polynomial before trying other models.
 
 ## 3rd Degree poly
 
@@ -961,9 +961,151 @@ cor(
   )]
 )
 ```
-highly correlated which is probably why lasso only picked one of them. Increasing polynomial does not improve the model. Time to investigate other methods such as a regression tree. 
+highly correlated which is probably why lasso only mostl 3rd degree predictors. Increasing polynomial does improve the model, try increasing degree before trying other models.
 
-## D tree
+## 4th
+```{r}
+x_train_fourth <- x_train[, continuous_cols, drop = FALSE]^4
+x_test_fourth <- x_test[, continuous_cols, drop = FALSE]^4
+
+colnames(x_train_fourth) <- paste0(
+  colnames(x_train_fourth), "_fourth"
+)
+
+colnames(x_test_fourth) <- paste0(
+  colnames(x_test_fourth), "_fourth"
+)
+
+x_train_poly4 <- cbind(x_train_poly3, x_train_fourth)
+x_test_poly4 <- cbind(x_test_poly3, x_test_fourth)
+```
+
+```{r}
+dim(x_train)
+dim(x_train_poly)
+dim(x_train_poly3)
+dim(x_train_poly4)
+```
+
+```{r}
+poly4_lasso_cv <- cv.glmnet(
+  x_train_poly4,
+  y_train,
+  alpha = 1,
+  foldid = foldid,
+  standardize = TRUE,
+  type.measure = "mse",
+  keep = TRUE
+)
+
+plot(poly4_lasso_cv)
+
+poly4_lasso_cv$lambda.min
+```
+
+```{r}
+data.frame(
+  Model = c(
+    "Linear Lasso",
+    "Quadratic Lasso",
+    "Cubic Lasso",
+    "Quartic Lasso"
+  ),
+  CV_RMSE = c(
+    sqrt(min(lasso_cv$cvm)),
+    sqrt(min(poly_lasso_cv$cvm)),
+    sqrt(min(poly3_lasso_cv$cvm)),
+    sqrt(min(poly4_lasso_cv$cvm))
+  )
+)
+```
+
+```{r}
+poly4_lasso_pred <- as.numeric(
+  predict(
+    poly4_lasso_cv,
+    newx = x_test_poly4,
+    s = "lambda.min"
+  )
+)
+```
+
+```{r}
+poly4_lasso_results <- evaluate(
+  y_test,
+  poly4_lasso_pred
+)
+
+poly4_lasso_results
+```
+
+```{r}
+model_results <- rbind(
+  model_results[
+    model_results$Model != "Quartic Polynomial Lasso", 
+  ],
+  data.frame(
+    Model = "Quartic Polynomial Lasso",
+    RMSE = poly4_lasso_results["RMSE"],
+    MAE = poly4_lasso_results["MAE"],
+    R2 = poly4_lasso_results["R2"],
+    row.names = NULL
+  )
+)
+
+model_results
+```
+
+```{r}
+poly4_lasso_residuals <- y_test - poly4_lasso_pred
+
+plot(
+  poly4_lasso_pred,
+  poly4_lasso_residuals,
+  main = "Quartic Polynomial Lasso: Residuals vs Predicted",
+  xlab = "Predicted",
+  ylab = "Residuals",
+  pch = 19,
+  col = "steelblue"
+)
+
+abline(h = 0, col = "red", lty = 2)
+
+lines(
+  lowess(poly4_lasso_pred, poly4_lasso_residuals),
+  col = "darkorange",
+  lwd = 2
+)
+```
+
+```{r}
+poly4_coef <- as.matrix(
+  coef(poly4_lasso_cv, s = "lambda.min")
+)
+
+selected_poly4 <- poly4_coef[
+  grepl("_squared$|_cubed$|_fourth$", rownames(poly4_coef)) &
+    poly4_coef[, 1] != 0,
+  ,
+  drop = FALSE
+]
+
+selected_poly4
+```
+
+```{r}
+cor(
+  x_train_poly4[, c(
+    "PositivePercent",
+    "PositivePercent_squared",
+    "PositivePercent_cubed",
+    "PositivePercent_fourth"
+  )]
+)
+```
+No improvement try regression trees.
+
+## Regression tree
 
 ```{r}
 library(tree)
@@ -1207,7 +1349,7 @@ model_results <- rbind(
 
 model_results
 ```
-Slight improvement but not much. When we prune the training error tells us we lose the flexibility in our model. Will try bagging to reduce variance instead.
+No improvements. When we prune the training error tells us we lose the flexibility in our model, instead of dealing with variance using pruning Will try bagging to reduce variance instead.
 
 bagging
 ```{r}
