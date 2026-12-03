@@ -38,7 +38,7 @@ cat("Test observations:", nrow(df_test), "\n")
 
 ## Evaluation Helper Function
 
-Using RMSE and MAE because it's more interpertable then MSE
+Using RMSE and MAE because it's more interpretable then MSE
 ```{r}
 evaluate <- function(actual, predicted) {
 
@@ -235,7 +235,7 @@ lines(
   lwd = 2
 )
 ```
-The residual plot shows a little pattern of non-linearity. I also see a slight funnel shape to the slop, which could indicate non-constant variance in errors or heteroscedasticity (Page 96 of the book). Solution offered by the book include: using a concave function on Y (log or square root) or to fit our model by weighted least squares. We will try both and then move to polynomial lasso for dealing with non-linearity. 
+The residual plot shows a little pattern of non-linearity. I also see a slight funnel shape to the top, which could indicate non-constant variance in errors or heteroscedasticity (Page 96 of the book). Solution offered by the book include: using a concave function on Y (log or square root) or to fit our model by weighted least squares. We will try both and then move to polynomial lasso for dealing with non-linearity. 
 
 ## Transforming Response Variable (sqrt(Y))
 

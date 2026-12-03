@@ -1,4 +1,4 @@
-# How can player behavior and trend predict player retention?
+# How can player behavior and trend predict player activities?
 
 ## data/ (Datasets):
 - /data/raw/: initial datasets
@@ -22,6 +22,8 @@ Run from csp571-project-video_game_retention/
 - `python -m scripts.process.process_rabieelkharoua`
 - `python -m scripts.process.process_fronkongames` (to open up a smaller sample file for easier viewing, `python -m scripts.process.process_fronkongames --sample`)
 - `python -m scripts.process.process_steamidx` <-- converts db and tables within into separate csv files
+- `python -m scripts.process.build_matured_player_base`
+
 - `python -m scripts.analyze.analyze_fronkongames`
 - `python -m scripts.analyze.analyze_steamidx_games`
 - `python -m scripts.analyze.analyze_steamidx_player_history`

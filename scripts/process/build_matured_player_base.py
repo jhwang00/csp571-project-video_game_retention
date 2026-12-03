@@ -11,7 +11,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from video_game_retention.config import DATABASE_PATH, PROJECT_ROOT
+try:
+    from video_game_retention.config import DATABASE_PATH, PROJECT_ROOT
+except ImportError:
+    from src.video_game_retention.config import DATABASE_PATH, PROJECT_ROOT
 
 
 def build_matured_player_base(
@@ -109,8 +112,8 @@ def build_matured_player_base(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--database', type=Path, default=DATABASE_PATH)
-    parser.add_argument('--fronkon', type=Path, default=PROJECT_ROOT / 'data' / 'processed' / 'fronkongames_steam-games.csv')
-    parser.add_argument('--output', type=Path, default=PROJECT_ROOT / 'data' / 'processed' / 'matured_player_base.csv')
+    parser.add_argument('--fronkon', type=Path, default=PROJECT_ROOT / 'data' / 'semi_processed' / 'fronkongames_steam-games.csv')
+    parser.add_argument('--output', type=Path, default=PROJECT_ROOT / 'data' / 'semi_processed' / 'matured_player_base.csv')
     parser.add_argument('--start-date', default='2026-10-01')
     parser.add_argument('--end-date', default='2026-11-20')
     parser.add_argument('--min-coverage', type=float, default=90)
